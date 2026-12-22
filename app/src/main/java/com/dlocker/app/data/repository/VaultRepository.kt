@@ -1,0 +1,597 @@
+package com.dlocker.app.data.repository
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import com.dlocker.app.data.db.DLockerDatabase
+import com.dlocker.app.data.db.DocumentEntity
+import com.dlocker.app.data.db.DocumentTagCrossRef
+import com.dlocker.app.data.db.DocumentVersionEntity
+import com.dlocker.app.data.db.FolderEntity
+import com.dlocker.app.data.db.SyncQueueEntity
+import com.dlocker.app.data.db.TagEntity
+import com.dlocker.app.data.model.ContactsAndNotes
+import com.dlocker.app.data.model.CustomField
+import com.dlocker.app.data.model.DocumentCategoryTemplate
+import com.dlocker.app.data.model.DocumentQuickViewCard
+import com.dlocker.app.data.model.DocumentStatusBadge
+import com.dlocker.app.data.model.QuickMetadataField
+import com.dlocker.app.data.model.StorageMode
+import com.dlocker.app.data.model.SyncState
+import com.dlocker.app.data.prefs.UserPreferencesRepository
+import com.dlocker.app.data.storage.SafStorageManager
+import com.dlocker.app.ocr.OcriaNanoEngine
+import com.dlocker.app.security.DlocCryptoEngine
+import com.dlocker.app.security.EncryptionPolicy
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.ByteArrayInputStream
+import java.util.Calendar
+import java.util.concurrent.TimeUnit
+
+class VaultRepository(
+    private val context: Context,
+    private val db: DLockerDatabase,
+    private val prefsRepo: UserPreferencesRepository,
+    private val safStorage: SafStorageManager,
+    private val cryptoEngine: DlocCryptoEngine,
+    private val ocrEngine: OcriaNanoEngine
+) {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    val folderDao = db.folderDao()
+    val documentDao = db.documentDao()
+    val tagDao = db.tagDao()
+    val syncQueueDao = db.syncQueueDao()
+    val versionDao = db.documentVersionDao()
+
+    suspend fun createFolder(
+        name: String,
+        parentId: Long?,
+        storageMode: StorageMode,
+        localEncryptionEnabled: Boolean,
+        iconName: String,
+        accentColorHex: String,
+        template: DocumentCategoryTemplate,
+        isQuickShow: Boolean
+    ): Long {
+        val effectiveEncryption = EncryptionPolicy.shouldEncrypt(storageMode, localEncryptionEnabled)
+        val folder = FolderEntity(
+            parentId = parentId,
+            name = name.trim(),
+            categoryType = template.name,
+            iconName = iconName,
+            accentColorHex = accentColorHex,
+            storageMode = storageMode.name,
+            localEncryptionEnabled = effectiveEncryption,
+            isQuickShow = isQuickShow,
+            expectedSlotsJson = json.encodeToString(template.expectedSlots)
+        )
+        return folderDao.insert(folder)
+    }
+
+    /**
+     * Imports any file URI into the chosen folder while:
+     * 1. Preserving the exact original format & extension inside `.dloc` (never auto-converted).
+     * 2. Enforcing mandatory `.dloc` encryption for synced & offline-pinned folders.
+     * 3. Running on-demand offline OCRia-nano / structured text extraction into Room FTS.
+     * 4. Queueing direct-to-server upload for non-Local-Only folders.
+     */
+    suspend fun importDocumentFromUri(
+        folderId: Long,
+        sourceUri: Uri,
+        slotName: String? = null,
+        customFileName: String? = null,
+        displayName: String? = null,
+        quickViewCard: DocumentQuickViewCard? = null
+    ): DocumentEntity = withContext(Dispatchers.IO) {
+        val folder = folderDao.getFolderById(folderId)
+            ?: throw IllegalArgumentException("Folder $folderId not found")
+        val prefs = prefsRepo.preferencesFlow.first()
+
+        val rawFileName = customFileName?.takeIf { it.isNotBlank() }
+            ?: resolveDisplayName(sourceUri)
+            ?: "Document_${System.currentTimeMillis()}.bin"
+        val mimeType = context.contentResolver.getType(sourceUri) ?: "application/octet-stream"
+
+        val finalOriginalName = if (prefs.autoNamingEnabled && !slotName.isNullOrBlank()) {
+            applyAutoNaming(folder.name, slotName, rawFileName)
+        } else {
+            EncryptionPolicy.stripDlocSuffix(rawFileName)
+        }
+
+        val rawBytes = context.contentResolver.openInputStream(sourceUri)?.use { it.readBytes() }
+            ?: throw IllegalStateException("Cannot read selected file URI")
+
+        importRawDocumentBytes(
+            folder = folder,
+            originalFileName = finalOriginalName,
+            mimeType = mimeType,
+            plaintextBytes = rawBytes,
+            slotName = slotName,
+            displayName = displayName,
+            quickViewCard = quickViewCard
+        )
+    }
+
+    /**
+     * Reads a picked URI in memory BEFORE saving and runs the inbuilt OCRia-nano-1.5 scanner
+     * to preview a ready-to-edit Quick View Card during the upload flow.
+     */
+    suspend fun previewScanUriForQuickView(sourceUri: Uri): Triple<String, Long, DocumentQuickViewCard> =
+        withContext(Dispatchers.IO) {
+            val fileName = resolveDisplayName(sourceUri) ?: "Document_${System.currentTimeMillis()}.bin"
+            val mimeType = context.contentResolver.getType(sourceUri) ?: "application/octet-stream"
+            val bytes = context.contentResolver.openInputStream(sourceUri)?.use { it.readBytes() }
+                ?: throw IllegalStateException("Cannot read selected file URI")
+            val (_, card) = ocrEngine.scanAndBuildQuickViewCard(fileName, mimeType, bytes)
+            Triple(EncryptionPolicy.stripDlocSuffix(fileName), bytes.size.toLong(), card)
+        }
+
+    /**
+     * Decrypts an already-saved document strictly in-memory, scans it with inbuilt
+     * `llamaindex/OCRia-nano` (v1.5.1), and returns a fresh/merged [DocumentQuickViewCard].
+     */
+    suspend fun scanExistingDocumentForQuickView(docId: Long): DocumentQuickViewCard =
+        withContext(Dispatchers.IO) {
+            val doc = documentDao.getById(docId)
+                ?: throw IllegalArgumentException("Document not found")
+            val existingCard = parseQuickViewCard(doc.quickViewJson)
+            val bytes = loadDocumentBytesInMemory(doc)
+            try {
+                val (ocr, card) = ocrEngine.scanAndBuildQuickViewCard(
+                    originalFileName = doc.fileName,
+                    mimeType = doc.mimeType,
+                    decryptedBytes = bytes,
+                    existingCard = existingCard
+                )
+                // Also persist refreshed OCR FTS text & expiry into Room
+                val autoFields = ocr.detectedFields.map { (k, v) -> CustomField(k, v) }
+                documentDao.update(
+                    doc.copy(
+                        ocrMarkdownText = ocr.markdownText.ifBlank { doc.ocrMarkdownText },
+                        expiryDate = ocr.detectedExpiryEpochMs ?: doc.expiryDate,
+                        statusBadge = computeStatusBadge(ocr.detectedExpiryEpochMs ?: doc.expiryDate).name,
+                        customFieldsJson = if (autoFields.isNotEmpty()) json.encodeToString(autoFields) else doc.customFieldsJson,
+                        quickViewJson = json.encodeToString(card),
+                        modifiedAt = System.currentTimeMillis()
+                    )
+                )
+                card
+            } finally {
+                bytes.fill(0)
+            }
+        }
+
+    /**
+     * Batch-scans ALREADY-UPLOADED documents (all vault documents or a single folder) using
+     * the inbuilt `llamaindex/OCRia-nano` engine, updating each document's OCR FTS index
+     * and creating/updating its Quick View Card (preserving any manually added fields).
+     */
+    suspend fun batchScanDocumentsWithOcria(
+        folderId: Long? = null,
+        onlyMissingQuickView: Boolean = false,
+        onProgress: (current: Int, total: Int, fileName: String) -> Unit = { _, _, _ -> }
+    ): Pair<Int, Int> = withContext(Dispatchers.IO) {
+        val allDocs = if (folderId != null) {
+            documentDao.getByFolderOnce(folderId)
+        } else {
+            documentDao.getAllActiveOnce()
+        }
+        val targets = if (onlyMissingQuickView) {
+            allDocs.filter { it.quickViewJson.isNullOrBlank() }
+        } else {
+            allDocs
+        }
+        var scannedOk = 0
+        var skipped = 0
+        targets.forEachIndexed { idx, doc ->
+            onProgress(idx + 1, targets.size, doc.fileName)
+            if (doc.localSafUri.isNullOrBlank()) {
+                skipped++
+                return@forEachIndexed
+            }
+            runCatching {
+                scanExistingDocumentForQuickView(doc.id)
+                scannedOk++
+            }.onFailure {
+                skipped++
+            }
+        }
+        scannedOk to skipped
+    }
+
+    fun isInbuiltOcriaReady(): Boolean = ocrEngine.isInbuiltOcriaReady()
+
+    suspend fun saveDocumentQuickView(docId: Long, card: DocumentQuickViewCard?) {
+        val doc = documentDao.getById(docId) ?: return
+        val encoded = card?.let { json.encodeToString(it.copy(updatedAt = System.currentTimeMillis())) }
+        documentDao.update(doc.copy(quickViewJson = encoded, modifiedAt = System.currentTimeMillis()))
+    }
+
+    /**
+     * Updates ONLY the user-facing personalized display label (`displayName`) while keeping the
+     * backend/storage filename (`fileName` & `.dloc` container) completely untouched.
+     * Optionally syncs the Quick View Card title if [syncQuickViewTitle] is true.
+     */
+    suspend fun updateDocumentDisplayName(
+        docId: Long,
+        newDisplayName: String?,
+        syncQuickViewTitle: Boolean = true
+    ) {
+        val doc = documentDao.getById(docId) ?: return
+        val cleanDisplay = newDisplayName?.trim()?.takeIf { it.isNotEmpty() }
+        var updatedQvJson = doc.quickViewJson
+        if (syncQuickViewTitle && !updatedQvJson.isNullOrBlank()) {
+            parseQuickViewCard(updatedQvJson)?.let { card ->
+                val targetTitle = cleanDisplay
+                    ?: doc.fileName.substringBeforeLast('.', doc.fileName).replace('_', ' ')
+                updatedQvJson = json.encodeToString(
+                    card.copy(title = targetTitle, updatedAt = System.currentTimeMillis())
+                )
+            }
+        }
+        documentDao.update(
+            doc.copy(
+                displayName = cleanDisplay,
+                quickViewJson = updatedQvJson,
+                modifiedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    fun parseQuickViewCard(quickViewJson: String?): DocumentQuickViewCard? {
+        if (quickViewJson.isNullOrBlank()) return null
+        return runCatching { json.decodeFromString<DocumentQuickViewCard>(quickViewJson) }.getOrNull()
+    }
+
+    suspend fun importRawDocumentBytes(
+        folder: FolderEntity,
+        originalFileName: String,
+        mimeType: String,
+        plaintextBytes: ByteArray,
+        slotName: String? = null,
+        displayName: String? = null,
+        quickViewCard: DocumentQuickViewCard? = null
+    ): DocumentEntity = withContext(Dispatchers.IO) {
+        val prefs = prefsRepo.preferencesFlow.first()
+        val storageMode = runCatching { StorageMode.valueOf(folder.storageMode) }
+            .getOrDefault(StorageMode.SERVER_ONLY)
+        val shouldEncrypt = EncryptionPolicy.shouldEncrypt(storageMode, folder.localEncryptionEnabled)
+        val folderSegments = buildFolderPathSegments(folder)
+
+        val stored = safStorage.writeDocumentFile(
+            safTreeUriString = prefs.safTreeUri,
+            folderPathSegments = folderSegments,
+            originalFileName = originalFileName,
+            mimeType = mimeType,
+            sourceStream = ByteArrayInputStream(plaintextBytes),
+            encrypt = shouldEncrypt
+        )
+
+        // On-demand offline OCR & structured extraction (immediately releases ONNX memory)
+        val ocrResult = ocrEngine.extractDocumentText(originalFileName, mimeType, plaintextBytes)
+        val autoFields = ocrResult.detectedFields.map { (k, v) -> CustomField(k, v) }
+
+        val status = computeStatusBadge(ocrResult.detectedExpiryEpochMs)
+        val isLocalOnly = storageMode == StorageMode.LOCAL_ONLY
+        val isOfflinePinned = storageMode == StorageMode.OFFLINE_PINNED || isLocalOnly
+
+        val docEntity = DocumentEntity(
+            folderId = folder.id,
+            fileName = EncryptionPolicy.stripDlocSuffix(originalFileName),
+            displayName = displayName?.trim()?.takeIf { it.isNotEmpty() },
+            mimeType = mimeType,
+            fileSizeBytes = plaintextBytes.size.toLong(),
+            md5Checksum = stored.md5Hex,
+            localSafUri = stored.uriString,
+            isOfflinePinned = isOfflinePinned,
+            isLocalEncrypted = shouldEncrypt,
+            statusBadge = status.name,
+            expiryDate = ocrResult.detectedExpiryEpochMs,
+            ocrMarkdownText = ocrResult.markdownText,
+            customFieldsJson = json.encodeToString(autoFields),
+            quickViewJson = quickViewCard?.let { json.encodeToString(it) },
+            slotName = slotName,
+            syncState = if (isLocalOnly) SyncState.LOCAL_ONLY.name else SyncState.PENDING_UPLOAD.name,
+            modifiedAt = System.currentTimeMillis()
+        )
+        val newId = documentDao.insert(docEntity)
+
+        if (!isLocalOnly) {
+            syncQueueDao.enqueue(
+                SyncQueueEntity(
+                    entityType = "DOCUMENT",
+                    entityId = newId,
+                    operation = "UPLOAD",
+                    stagingUri = stored.uriString
+                )
+            )
+        }
+
+        docEntity.copy(id = newId)
+    }
+
+    /**
+     * Replaces/Renews an existing document, automatically archiving the old `.dloc` version
+     * into `.archive/` and recording a `DocumentVersionEntity`.
+     */
+    suspend fun replaceDocumentWithVersionHistory(
+        existingDocId: Long,
+        newUri: Uri
+    ): DocumentEntity = withContext(Dispatchers.IO) {
+        val existing = documentDao.getById(existingDocId)
+            ?: throw IllegalArgumentException("Document not found")
+        val folder = folderDao.getFolderById(existing.folderId)
+            ?: throw IllegalArgumentException("Folder not found")
+        val prefs = prefsRepo.preferencesFlow.first()
+        val folderSegments = buildFolderPathSegments(folder)
+
+        val nextVersionNum = versionDao.getLatestVersionNumber(existing.id) + 1
+        val archivedName = "v${nextVersionNum}_${EncryptionPolicy.toStoredFileName(existing.fileName, existing.isLocalEncrypted)}"
+        val archiveUri = existing.localSafUri?.let { oldUri ->
+            safStorage.archiveExistingFile(prefs.safTreeUri, folderSegments, oldUri, archivedName)
+        }
+        versionDao.insert(
+            DocumentVersionEntity(
+                documentId = existing.id,
+                versionNumber = nextVersionNum,
+                archivedFileName = archivedName,
+                archiveLocalUri = archiveUri,
+                archiveDriveFileId = existing.driveFileId,
+                fileSizeBytes = existing.fileSizeBytes
+            )
+        )
+
+        val newBytes = context.contentResolver.openInputStream(newUri)?.use { it.readBytes() }
+            ?: throw IllegalStateException("Cannot read replacement file")
+        val newName = resolveDisplayName(newUri) ?: existing.fileName
+        val newMime = context.contentResolver.getType(newUri) ?: existing.mimeType
+        val storageMode = runCatching { StorageMode.valueOf(folder.storageMode) }
+            .getOrDefault(StorageMode.SERVER_ONLY)
+        val encrypt = EncryptionPolicy.shouldEncrypt(storageMode, folder.localEncryptionEnabled)
+
+        val stored = safStorage.writeDocumentFile(
+            safTreeUriString = prefs.safTreeUri,
+            folderPathSegments = folderSegments,
+            originalFileName = newName,
+            mimeType = newMime,
+            sourceStream = ByteArrayInputStream(newBytes),
+            encrypt = encrypt
+        )
+
+        val ocr = ocrEngine.extractDocumentText(newName, newMime, newBytes)
+        val updated = existing.copy(
+            fileName = EncryptionPolicy.stripDlocSuffix(newName),
+            mimeType = newMime,
+            fileSizeBytes = newBytes.size.toLong(),
+            md5Checksum = stored.md5Hex,
+            localSafUri = stored.uriString,
+            isLocalEncrypted = encrypt,
+            expiryDate = ocr.detectedExpiryEpochMs ?: existing.expiryDate,
+            ocrMarkdownText = ocr.markdownText.ifBlank { existing.ocrMarkdownText },
+            syncState = if (storageMode == StorageMode.LOCAL_ONLY) SyncState.LOCAL_ONLY.name else SyncState.PENDING_UPLOAD.name,
+            modifiedAt = System.currentTimeMillis()
+        )
+        documentDao.update(updated)
+        if (storageMode != StorageMode.LOCAL_ONLY) {
+            syncQueueDao.enqueue(
+                SyncQueueEntity(
+                    entityType = "DOCUMENT",
+                    entityId = existing.id,
+                    operation = "UPLOAD",
+                    stagingUri = stored.uriString
+                )
+            )
+        }
+        updated
+    }
+
+    /**
+     * Reads and decrypts a document strictly in-memory for the built-in in-app viewers.
+     * Never writes decrypted bytes to disk.
+     */
+    suspend fun loadDocumentBytesInMemory(doc: DocumentEntity): ByteArray = withContext(Dispatchers.IO) {
+        val localUri = doc.localSafUri
+            ?: throw IllegalStateException("This file is Cloud-Only on Google Drive. Sync or enable Offline Mode to fetch it.")
+        safStorage.readDecryptedInMemory(localUri, isEncrypted = doc.isLocalEncrypted)
+    }
+
+    /**
+     * Toggles Offline Availability on a synced folder:
+     * - Turning OFF deletes ONLY local SAF `.dloc` copies; Google Drive master remains untouched.
+     */
+    suspend fun setFolderOfflineMode(folderId: Long, offlineEnabled: Boolean) = withContext(Dispatchers.IO) {
+        val folder = folderDao.getFolderById(folderId) ?: return@withContext
+        if (folder.storageMode == StorageMode.LOCAL_ONLY.name) return@withContext
+
+        val newMode = if (offlineEnabled) StorageMode.OFFLINE_PINNED else StorageMode.SERVER_ONLY
+        folderDao.update(
+            folder.copy(
+                storageMode = newMode.name,
+                localEncryptionEnabled = true, // ALWAYS locked ON for synced folders
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+
+        val docs = documentDao.getByFolderOnce(folderId)
+        for (doc in docs) {
+            if (!offlineEnabled) {
+                // Only remove local SAF copy if safely backed up on Drive
+                if (!doc.driveFileId.isNullOrBlank()) {
+                    safStorage.deleteLocalFile(doc.localSafUri)
+                    documentDao.update(doc.copy(isOfflinePinned = false, localSafUri = null))
+                } else {
+                    documentDao.update(doc.copy(isOfflinePinned = false))
+                }
+            } else {
+                documentDao.update(doc.copy(isOfflinePinned = true, isLocalEncrypted = true))
+            }
+        }
+    }
+
+    /**
+     * Toggles `.dloc` encryption strictly on a Local-Only folder, re-writing existing files
+     * between `.dloc` and plain local files safely.
+     */
+    suspend fun setLocalOnlyFolderEncryption(folderId: Long, encryptEnabled: Boolean) =
+        withContext(Dispatchers.IO) {
+            val folder = folderDao.getFolderById(folderId) ?: return@withContext
+            // Strictly forbidden on Google Drive / synced folders
+            if (folder.storageMode != StorageMode.LOCAL_ONLY.name) return@withContext
+
+            val prefs = prefsRepo.preferencesFlow.first()
+            val segments = buildFolderPathSegments(folder)
+            folderDao.update(
+                folder.copy(
+                    localEncryptionEnabled = encryptEnabled,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+
+            val docs = documentDao.getByFolderOnce(folderId)
+            for (doc in docs) {
+                val uri = doc.localSafUri ?: continue
+                if (doc.isLocalEncrypted == encryptEnabled) continue
+                val plaintext = safStorage.readDecryptedInMemory(uri, isEncrypted = doc.isLocalEncrypted)
+                val rewritten = safStorage.writeDocumentFile(
+                    safTreeUriString = prefs.safTreeUri,
+                    folderPathSegments = segments,
+                    originalFileName = doc.fileName,
+                    mimeType = doc.mimeType,
+                    sourceStream = ByteArrayInputStream(plaintext),
+                    encrypt = encryptEnabled
+                )
+                safStorage.deleteLocalFile(uri)
+                documentDao.update(
+                    doc.copy(
+                        localSafUri = rewritten.uriString,
+                        isLocalEncrypted = encryptEnabled,
+                        md5Checksum = rewritten.md5Hex
+                    )
+                )
+            }
+        }
+
+    suspend fun updateFolderMetadata(
+        folderId: Long,
+        quickFields: List<QuickMetadataField>,
+        contactsAndNotes: ContactsAndNotes
+    ) {
+        val folder = folderDao.getFolderById(folderId) ?: return
+        folderDao.update(
+            folder.copy(
+                quickMetadataJson = json.encodeToString(quickFields),
+                contactsNotesJson = json.encodeToString(contactsAndNotes),
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun toggleFavorite(docId: Long) {
+        val doc = documentDao.getById(docId) ?: return
+        documentDao.update(doc.copy(isFavorite = !doc.isFavorite))
+    }
+
+    suspend fun updateDocumentDetails(
+        docId: Long,
+        newName: String? = null,
+        expiryDate: Long? = null,
+        statusBadge: DocumentStatusBadge? = null,
+        customFields: List<CustomField>? = null
+    ) {
+        val doc = documentDao.getById(docId) ?: return
+        val resolvedExpiry = expiryDate ?: doc.expiryDate
+        documentDao.update(
+            doc.copy(
+                fileName = newName?.takeIf { it.isNotBlank() }?.let { EncryptionPolicy.stripDlocSuffix(it) }
+                    ?: doc.fileName,
+                expiryDate = resolvedExpiry,
+                statusBadge = (statusBadge ?: computeStatusBadge(resolvedExpiry)).name,
+                customFieldsJson = customFields?.let { json.encodeToString(it) } ?: doc.customFieldsJson,
+                modifiedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun attachTag(docId: Long, tagName: String) {
+        val clean = tagName.trim().removePrefix("#")
+        if (clean.isBlank()) return
+        val existing = tagDao.findByName(clean)
+        val tagId = existing?.id ?: tagDao.insertTag(TagEntity(name = clean))
+        tagDao.attachTag(DocumentTagCrossRef(docId, tagId))
+    }
+
+    suspend fun softDeleteDocument(docId: Long) = documentDao.softDelete(docId)
+    suspend fun restoreDocument(docId: Long) = documentDao.restore(docId)
+    suspend fun permanentlyDeleteDocument(doc: DocumentEntity) {
+        safStorage.deleteLocalFile(doc.localSafUri)
+        documentDao.deletePermanent(doc)
+    }
+
+    suspend fun resolveConflictKeepLocal(docId: Long) {
+        val doc = documentDao.getById(docId) ?: return
+        documentDao.update(doc.copy(syncState = SyncState.PENDING_UPLOAD.name, conflictRemoteDriveId = null))
+        syncQueueDao.enqueue(
+            SyncQueueEntity(
+                entityType = "DOCUMENT",
+                entityId = docId,
+                operation = "UPLOAD",
+                stagingUri = doc.localSafUri
+            )
+        )
+    }
+
+    suspend fun resolveConflictKeepServer(docId: Long) {
+        val doc = documentDao.getById(docId) ?: return
+        documentDao.update(doc.copy(syncState = SyncState.SYNCED.name, conflictRemoteDriveId = null))
+    }
+
+    suspend fun resolveConflictKeepBoth(docId: Long) {
+        val doc = documentDao.getById(docId) ?: return
+        documentDao.update(doc.copy(syncState = SyncState.SYNCED.name, conflictRemoteDriveId = null))
+    }
+
+    private suspend fun buildFolderPathSegments(folder: FolderEntity): List<String> {
+        val path = mutableListOf(folder.name)
+        var parentId = folder.parentId
+        var guard = 0
+        while (parentId != null && guard++ < 16) {
+            val parent = folderDao.getFolderById(parentId) ?: break
+            path.add(0, parent.name)
+            parentId = parent.parentId
+        }
+        return path
+    }
+
+    private fun applyAutoNaming(folderName: String, slotName: String, rawFileName: String): String {
+        val ext = EncryptionPolicy.extractOriginalExtension(rawFileName)
+        val year = Calendar.getInstance().get(Calendar.YEAR)
+        val cleanFolder = folderName.replace(Regex("[^A-Za-z0-9]"), "")
+        val cleanSlot = slotName.replace(Regex("[^A-Za-z0-9]"), "_")
+        return if (ext.isNotEmpty()) "${cleanFolder}_${cleanSlot}_${year}.$ext"
+        else "${cleanFolder}_${cleanSlot}_${year}"
+    }
+
+    private fun computeStatusBadge(expiryMillis: Long?): DocumentStatusBadge {
+        if (expiryMillis == null) return DocumentStatusBadge.VALID
+        val daysLeft = TimeUnit.MILLISECONDS.toDays(expiryMillis - System.currentTimeMillis())
+        return when {
+            daysLeft < 0 -> DocumentStatusBadge.EXPIRED
+            daysLeft <= 30 -> DocumentStatusBadge.EXPIRES_SOON
+            else -> DocumentStatusBadge.VALID
+        }
+    }
+
+    private fun resolveDisplayName(uri: Uri): String? {
+        return runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else null
+                }
+        }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/')
+    }
+}

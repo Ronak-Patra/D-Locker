@@ -1,0 +1,6 @@
+{
+  "versionCode": 1,
+  "versionName": "1.5.0",
+  "changelog": "D Locker v1.5.0: 4-Theme Bento Vault, Animated Splash Screen, Mandatory .dloc AES-256-GCM E2EE, Original-Format Preservation, Strictly In-App Viewers (PDF/Word/Excel/CSV/PPT/Images), Personalized Display Names, Modern Quick View Cards, Inbuilt llamaindex/OCRia-nano v1.5.1 ONNX Scanner, Single Canonical Google Drive D-Locker Folder, Biometric + PIN Login Management, and Daily 12:00 AM GitHub Auto-Updater.",
+  "apkUrl": "https://github.com/Ronak-Patra/D-Locker/releases/latest/download/D-Locker-v1.5.0-release.apk"
+}
