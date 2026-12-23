@@ -347,7 +347,7 @@ fun AnimatedSplashScreen(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "AES-256-GCM • .dloc Encrypted",
+                        text = "Private Document Vault",
                         color = Color(0xFF94A3B8),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold

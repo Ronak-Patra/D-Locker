@@ -24,10 +24,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
@@ -41,6 +43,7 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -109,16 +112,23 @@ fun VaultHomeScreen(
     availableUpdate: AppUpdateManifest?,
     updateDownloadProgress: Int?,
     batchScanStatus: String?,
+    showSyncBanner: Boolean,
+    showOfflineTile: Boolean,
+    showFavorites: Boolean,
+    showRecentDocs: Boolean,
     onSearchQueryChange: (String) -> Unit,
     onQuickScanClick: () -> Unit,
     onSyncNowClick: () -> Unit,
     onQuickLockClick: () -> Unit,
+    onCustomizeHomeClick: () -> Unit,
     onDownloadUpdateClick: () -> Unit,
     onOpenFolder: (Long) -> Unit,
     onOpenOfflineCollection: () -> Unit,
     onDocumentTap: (DocumentEntity) -> Unit,
     onViewFullDocument: (Long) -> Unit,
     onPersonalizeName: (DocumentEntity) -> Unit,
+    onMoveDocument: (DocumentEntity) -> Unit,
+    onToggleDocumentOffline: (DocumentEntity, Boolean) -> Unit,
     onOpenOrAddQuickView: (DocumentEntity) -> Unit,
     onEditQuickView: (DocumentEntity) -> Unit,
     onScanDocWithOcria: (Long) -> Unit,
@@ -154,6 +164,14 @@ fun VaultHomeScreen(
             ) {
                 DLockerBrandHeader()
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onCustomizeHomeClick) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = "Customize Home Page",
+                            tint = colors.accent,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                     IconButton(onClick = onQuickLockClick) {
                         Icon(
                             imageVector = Icons.Rounded.Fingerprint,
@@ -174,6 +192,14 @@ fun VaultHomeScreen(
                             expanded = overflowExpanded,
                             onDismissRequest = { overflowExpanded = false }
                         ) {
+                            DropdownMenuItem(
+                                text = { Text("Customize Home Page") },
+                                leadingIcon = { Icon(Icons.Rounded.Tune, null) },
+                                onClick = {
+                                    overflowExpanded = false
+                                    onCustomizeHomeClick()
+                                }
+                            )
                             DropdownMenuItem(
                                 text = { Text("New Custom Folder") },
                                 leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, null) },
@@ -372,6 +398,8 @@ fun VaultHomeScreen(
                         onOpen = { onDocumentTap(doc) },
                         onViewFull = { onViewFullDocument(doc.id) },
                         onPersonalizeName = { onPersonalizeName(doc) },
+                        onMoveToFolder = { onMoveDocument(doc) },
+                        onToggleOffline = { onToggleDocumentOffline(doc, !doc.isOfflinePinned) },
                         onOpenOrAddQuickView = { onOpenOrAddQuickView(doc) },
                         onEditQuickView = { onEditQuickView(doc) },
                         onScanWithOcria = { onScanDocWithOcria(doc.id) },
@@ -384,212 +412,87 @@ fun VaultHomeScreen(
             return@LazyColumn
         }
 
-        // 3. Google Drive Sync Banner Card (matching mockup)
-        item {
-            GlassCard(
-                modifier = Modifier.fillMaxWidth(),
-                cornerRadius = 18.dp,
-                borderColor = colors.accent.copy(alpha = 0.65f)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+        // 3. Google Drive Sync Banner Card (customizable visibility)
+        if (showSyncBanner) {
+            item {
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 18.dp,
+                    borderColor = colors.accent.copy(alpha = 0.65f)
                 ) {
-                    // Drive Emblem Triangle Badge
-                    Box(
+                    Row(
                         modifier = Modifier
-                            .size(38.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(Color(0xFF4285F4), Color(0xFF34A853), Color(0xFFFBBC05))
-                                )
-                            ),
-                        contentAlignment = Alignment.Center
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CloudDone,
-                            contentDescription = "Google Drive",
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Google Drive Sync",
-                            color = colors.textPrimary,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp
-                        )
-                        Text(
-                            text = when {
-                                isSyncing -> "Syncing D-Locker (.dloc)..."
-                                !driveConnected -> "Tap Sync to Sign in with Google"
-                                lastSyncTimeMillis == 0L -> "My Drive / D-Locker • Ready"
-                                else -> "D-Locker • ${formatRelativeTime(lastSyncTimeMillis)}"
-                            },
-                            color = colors.textSecondary,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = "Sync Healthy",
-                        tint = SemanticColors.ValidEmerald,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(colors.syncButtonBg)
-                            .clickable(onClick = onSyncNowClick)
-                            .padding(horizontal = 14.dp, vertical = 7.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(Color(0xFF4285F4), Color(0xFF34A853), Color(0xFFFBBC05))
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
                             Icon(
-                                imageVector = Icons.Rounded.Sync,
-                                contentDescription = null,
-                                tint = colors.syncButtonText,
-                                modifier = Modifier.size(15.dp)
+                                imageVector = Icons.Rounded.CloudDone,
+                                contentDescription = "Google Drive",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
                             )
-                            Spacer(Modifier.width(4.dp))
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Sync",
-                                color = colors.syncButtonText,
+                                text = "Google Drive Sync",
+                                color = colors.textPrimary,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp
+                                fontSize = 14.sp
+                            )
+                            Text(
+                                text = when {
+                                    isSyncing -> "Syncing D-Locker..."
+                                    !driveConnected -> "Tap Sync to Sign in with Google"
+                                    lastSyncTimeMillis == 0L -> "My Drive / D-Locker • Ready"
+                                    else -> "D-Locker • ${formatRelativeTime(lastSyncTimeMillis)}"
+                                },
+                                color = colors.textSecondary,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                    }
-                }
-            }
-        }
-
-        // 4. 2x2 Category Bento Grid (Vehicles, Personal IDs, 3rd Category, Offline Available)
-        item {
-            val topThree = rootFolders.take(3)
-            val bentoBgs = listOf(
-                colors.bentoVehicleBg,
-                colors.bentoIdBg,
-                colors.bentoCustomBg
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    val first = topThree.getOrNull(0)
-                    val second = topThree.getOrNull(1)
-                    if (first != null) {
-                        BentoCategoryCard(
-                            title = first.name,
-                            count = first.documentCount,
-                            iconName = first.iconName,
-                            accentColor = parseHexColor(first.accentColorHex, colors.accent),
-                            backgroundColor = bentoBgs[0],
-                            modifier = Modifier.weight(1f),
-                            onClick = { onOpenFolder(first.id) }
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "Sync Healthy",
+                            tint = SemanticColors.ValidEmerald,
+                            modifier = Modifier.size(18.dp)
                         )
-                    }
-                    if (second != null) {
-                        BentoCategoryCard(
-                            title = second.name,
-                            count = second.documentCount,
-                            iconName = second.iconName,
-                            accentColor = parseHexColor(second.accentColorHex, colors.accent),
-                            backgroundColor = bentoBgs[1],
-                            modifier = Modifier.weight(1f),
-                            onClick = { onOpenFolder(second.id) }
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    val third = topThree.getOrNull(2)
-                    if (third != null) {
-                        BentoCategoryCard(
-                            title = third.name,
-                            count = third.documentCount,
-                            iconName = third.iconName,
-                            accentColor = parseHexColor(third.accentColorHex, colors.accent),
-                            backgroundColor = bentoBgs[2],
-                            modifier = Modifier.weight(1f),
-                            onClick = { onOpenFolder(third.id) }
-                        )
-                    }
-                    BentoCategoryCard(
-                        title = "Offline Available",
-                        count = offlineCount,
-                        iconName = "cloud_done",
-                        accentColor = SemanticColors.ExpiringAmber,
-                        backgroundColor = colors.bentoOfflineBg,
-                        modifier = Modifier.weight(1f),
-                        onClick = onOpenOfflineCollection
-                    )
-                }
-
-                // Additional Unlimited Custom Folders Row + Create Folder Chip
-                val extraFolders = rootFolders.drop(3)
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    items(extraFolders, key = { it.id }) { folder ->
-                        GlassCard(
-                            cornerRadius = 12.dp,
-                            onClick = { onOpenFolder(folder.id) }
+                        Spacer(Modifier.width(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(colors.syncButtonBg)
+                                .clickable(onClick = onSyncNowClick)
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
-                                    imageVector = iconForFolderName(folder.iconName),
+                                    imageVector = Icons.Rounded.Sync,
                                     contentDescription = null,
-                                    tint = parseHexColor(folder.accentColorHex, colors.accent),
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = "${folder.name} (${folder.documentCount})",
-                                    color = colors.textPrimary,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-                    }
-                    item {
-                        GlassCard(
-                            cornerRadius = 12.dp,
-                            borderColor = colors.accent.copy(alpha = 0.5f),
-                            onClick = { showCreateFolderDialog = true }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Add,
-                                    contentDescription = null,
-                                    tint = colors.accent,
-                                    modifier = Modifier.size(16.dp)
+                                    tint = colors.syncButtonText,
+                                    modifier = Modifier.size(15.dp)
                                 )
                                 Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = "New Folder",
-                                    color = colors.accent,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold
+                                    text = "Sync",
+                                    color = colors.syncButtonText,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
                                 )
                             }
                         }
@@ -598,67 +501,156 @@ fun VaultHomeScreen(
             }
         }
 
-        // 5. Pinned Favorites Strip
+        // 4. Uniform 2-Column Bento Category Grid (ALL default & newly created folders share the exact same Bento Card format!)
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Pinned Favorites",
-                    color = colors.textPrimary,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp
-                )
-                Text(
-                    text = "${favoriteDocs.size} pinned",
-                    color = colors.accent,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
+            val bentoPalette = listOf(
+                colors.bentoVehicleBg,
+                colors.bentoIdBg,
+                colors.bentoCustomBg,
+                colors.bentoOfflineBg
+            )
+            data class HomeTileSpec(
+                val key: String,
+                val title: String,
+                val countText: String,
+                val iconName: String,
+                val accent: Color,
+                val bg: Color,
+                val isAddButton: Boolean = false,
+                val onClick: () -> Unit
+            )
+
+            val tiles = mutableListOf<HomeTileSpec>()
+            rootFolders.forEachIndexed { idx, folder ->
+                val accent = parseHexColor(folder.accentColorHex, colors.accent)
+                val bg = if (idx < 3) bentoPalette[idx] else accent.copy(alpha = if (colors.isLight) 0.16f else 0.22f)
+                tiles.add(
+                    HomeTileSpec(
+                        key = "folder_${folder.id}",
+                        title = folder.name,
+                        countText = "(${folder.documentCount})",
+                        iconName = folder.iconName,
+                        accent = accent,
+                        bg = bg,
+                        onClick = { onOpenFolder(folder.id) }
+                    )
                 )
             }
-            Spacer(Modifier.height(8.dp))
-            if (favoriteDocs.isEmpty()) {
-                GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 14.dp) {
+            if (showOfflineTile) {
+                tiles.add(
+                    HomeTileSpec(
+                        key = "offline_tile",
+                        title = "Offline Available",
+                        countText = "($offlineCount)",
+                        iconName = "cloud_done",
+                        accent = SemanticColors.ExpiringAmber,
+                        bg = colors.bentoOfflineBg,
+                        onClick = onOpenOfflineCollection
+                    )
+                )
+            }
+            tiles.add(
+                HomeTileSpec(
+                    key = "new_folder_tile",
+                    title = "New Folder",
+                    countText = "Tap to add",
+                    iconName = "add_folder",
+                    accent = colors.accent,
+                    bg = colors.glassCard,
+                    isAddButton = true,
+                    onClick = { showCreateFolderDialog = true }
+                )
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                tiles.chunked(2).forEach { rowTiles ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        rowTiles.forEach { tile ->
+                            BentoCategoryCard(
+                                title = tile.title,
+                                countText = tile.countText,
+                                iconName = tile.iconName,
+                                accentColor = tile.accent,
+                                backgroundColor = tile.bg,
+                                isAddCard = tile.isAddButton,
+                                modifier = Modifier.weight(1f),
+                                onClick = tile.onClick
+                            )
+                        }
+                        if (rowTiles.size == 1) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. Pinned Favorites Strip (customizable visibility)
+        if (showFavorites) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = "Star any document to pin it here for instant 1-tap offline access.",
-                        color = colors.textSecondary,
+                        text = "Pinned Favorites",
+                        color = colors.textPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp
+                    )
+                    Text(
+                        text = "${favoriteDocs.size} pinned",
+                        color = colors.accent,
                         fontSize = 12.sp,
-                        modifier = Modifier.padding(14.dp)
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
-            } else {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(favoriteDocs, key = { "fav_${it.id}" }) { doc ->
-                        GlassCard(
-                            modifier = Modifier.width(126.dp),
-                            cornerRadius = 14.dp,
-                            onClick = { onDocumentTap(doc) }
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.Top
-                                ) {
-                                    FileTypeBadge(doc.fileName)
-                                    Icon(
-                                        imageVector = Icons.Rounded.Star,
-                                        contentDescription = "Favorite",
-                                        tint = SemanticColors.GoldStar,
-                                        modifier = Modifier.size(18.dp)
+                Spacer(Modifier.height(8.dp))
+                if (favoriteDocs.isEmpty()) {
+                    GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 14.dp) {
+                        Text(
+                            text = "Star any document to pin it here for instant 1-tap offline access.",
+                            color = colors.textSecondary,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(14.dp)
+                        )
+                    }
+                } else {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(favoriteDocs, key = { "fav_${it.id}" }) { doc ->
+                            GlassCard(
+                                modifier = Modifier.width(126.dp),
+                                cornerRadius = 14.dp,
+                                onClick = { onDocumentTap(doc) }
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        FileTypeBadge(doc.fileName)
+                                        Icon(
+                                            imageVector = Icons.Rounded.Star,
+                                            contentDescription = "Favorite",
+                                            tint = SemanticColors.GoldStar,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(
+                                        text = doc.effectiveDisplayName,
+                                        color = colors.textPrimary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    text = doc.effectiveDisplayName,
-                                    color = colors.textPrimary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 12.sp,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
                             }
                         }
                     }
@@ -666,67 +658,71 @@ fun VaultHomeScreen(
             }
         }
 
-        // 6. Recent Documents List
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Recent Documents",
-                    color = colors.textPrimary,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp
-                )
-                Text(
-                    text = "${recentDocs.size} items",
-                    color = colors.accent,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-        }
-
-        if (recentDocs.isEmpty()) {
+        // 6. Recent Documents List (customizable visibility)
+        if (showRecentDocs) {
             item {
-                GlassCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = "Your Vault is Ready",
-                            color = colors.textPrimary,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "Open any category above to upload PDFs, Word, Excel, or Images in original format (.dloc encrypted) and view them strictly inside D Locker.",
-                            color = colors.textSecondary,
-                            fontSize = 12.sp,
-                            textAlign = TextAlign.Center
-                        )
-                    }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Recent Documents",
+                        color = colors.textPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp
+                    )
+                    Text(
+                        text = "${recentDocs.size} items",
+                        color = colors.accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
-        } else {
-            items(recentDocs, key = { "recent_${it.id}" }) { doc ->
-                RecentDocumentRow(
-                    doc = doc,
-                    onOpen = { onDocumentTap(doc) },
-                    onViewFull = { onViewFullDocument(doc.id) },
-                    onPersonalizeName = { onPersonalizeName(doc) },
-                    onOpenOrAddQuickView = { onOpenOrAddQuickView(doc) },
-                    onEditQuickView = { onEditQuickView(doc) },
-                    onScanWithOcria = { onScanDocWithOcria(doc.id) },
-                    onDeleteQuickView = { onDeleteQuickView(doc.id) },
-                    onToggleFavorite = { onToggleFavorite(doc.id) },
-                    onDelete = { onDeleteDocument(doc.id) }
-                )
+
+            if (recentDocs.isEmpty()) {
+                item {
+                    GlassCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "Your Vault is Ready",
+                                color = colors.textPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Open any folder above to upload PDFs, Word, Excel, or Images in original format and view them directly inside D Locker.",
+                                color = colors.textSecondary,
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(recentDocs, key = { "recent_${it.id}" }) { doc ->
+                    RecentDocumentRow(
+                        doc = doc,
+                        onOpen = { onDocumentTap(doc) },
+                        onViewFull = { onViewFullDocument(doc.id) },
+                        onPersonalizeName = { onPersonalizeName(doc) },
+                        onMoveToFolder = { onMoveDocument(doc) },
+                        onToggleOffline = { onToggleDocumentOffline(doc, !doc.isOfflinePinned) },
+                        onOpenOrAddQuickView = { onOpenOrAddQuickView(doc) },
+                        onEditQuickView = { onEditQuickView(doc) },
+                        onScanWithOcria = { onScanDocWithOcria(doc.id) },
+                        onDeleteQuickView = { onDeleteQuickView(doc.id) },
+                        onToggleFavorite = { onToggleFavorite(doc.id) },
+                        onDelete = { onDeleteDocument(doc.id) }
+                    )
+                }
             }
         }
     }
@@ -746,10 +742,11 @@ fun VaultHomeScreen(
 @Composable
 private fun BentoCategoryCard(
     title: String,
-    count: Int,
+    countText: String,
     iconName: String,
     accentColor: Color,
     backgroundColor: Color,
+    isAddCard: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -758,7 +755,7 @@ private fun BentoCategoryCard(
         modifier = modifier.height(106.dp),
         cornerRadius = 18.dp,
         backgroundColor = backgroundColor,
-        borderColor = accentColor.copy(alpha = 0.35f),
+        borderColor = accentColor.copy(alpha = if (isAddCard) 0.5f else 0.35f),
         onClick = onClick
     ) {
         Column(
@@ -769,7 +766,7 @@ private fun BentoCategoryCard(
             verticalArrangement = Arrangement.Center
         ) {
             Icon(
-                imageVector = iconForFolderName(iconName),
+                imageVector = if (isAddCard) Icons.Rounded.CreateNewFolder else iconForFolderName(iconName),
                 contentDescription = title,
                 tint = accentColor,
                 modifier = Modifier.size(30.dp)
@@ -784,7 +781,7 @@ private fun BentoCategoryCard(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "($count)",
+                text = countText,
                 color = colors.textSecondary,
                 fontSize = 12.sp
             )
@@ -800,6 +797,8 @@ fun RecentDocumentRow(
     onDelete: () -> Unit,
     onViewFull: (() -> Unit)? = null,
     onPersonalizeName: (() -> Unit)? = null,
+    onMoveToFolder: (() -> Unit)? = null,
+    onToggleOffline: (() -> Unit)? = null,
     onOpenOrAddQuickView: (() -> Unit)? = null,
     onEditQuickView: (() -> Unit)? = null,
     onScanWithOcria: (() -> Unit)? = null,
@@ -855,11 +854,11 @@ fun RecentDocumentRow(
                             color = colors.textSecondary,
                             fontSize = 11.sp
                         )
-                        if (doc.isLocalEncrypted) {
+                        if (doc.isOfflinePinned) {
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = ".dloc",
-                                color = SemanticColors.EncryptedViolet,
+                                text = "Offline",
+                                color = SemanticColors.ValidEmerald,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -896,6 +895,36 @@ fun RecentDocumentRow(
                                 onClick = {
                                     menuExpanded = false
                                     onPersonalizeName()
+                                }
+                            )
+                        }
+                        if (onMoveToFolder != null) {
+                            DropdownMenuItem(
+                                text = { Text("Move to Folder") },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.DriveFileMove, null) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onMoveToFolder()
+                                }
+                            )
+                        }
+                        if (onToggleOffline != null) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (doc.isOfflinePinned) "Turn OFF Offline Available"
+                                        else "Turn ON Offline Available"
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        if (doc.isOfflinePinned) Icons.Rounded.CloudOff else Icons.Rounded.CloudDone,
+                                        null
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onToggleOffline()
                                 }
                             )
                         }
@@ -1071,14 +1100,14 @@ fun CreateFolderDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Encrypt Locally (.dloc)", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            Text("Private Local Protection", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                             Text("Optional only for Local-Only folders", fontSize = 11.sp)
                         }
                         Switch(checked = localEncrypt, onCheckedChange = { localEncrypt = it })
                     }
                 } else {
                     Text(
-                        text = "Mandatory .dloc AES-256-GCM encryption is locked ON for all synced folders.",
+                        text = "Private vault protection is always ON for synced folders.",
                         color = SemanticColors.EncryptedViolet,
                         fontSize = 11.sp
                     )

@@ -26,21 +26,29 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,6 +58,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.dlocker.app.data.db.FolderEntity
+import com.dlocker.app.data.db.FolderWithCount
+import com.dlocker.app.data.prefs.UserPreferences
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -92,6 +103,8 @@ fun DocumentQuickViewDialog(
     card: DocumentQuickViewCard,
     onDismiss: () -> Unit,
     onViewFullDocument: () -> Unit,
+    onToggleOfflineAvailable: (Boolean) -> Unit,
+    onMoveToFolder: () -> Unit,
     onEditQuickView: () -> Unit,
     onRescanWithOcria: () -> Unit,
     onDeleteQuickView: () -> Unit,
@@ -216,7 +229,7 @@ fun DocumentQuickViewDialog(
                     }
                 }
 
-                // 2. Security & Metadata Badge Strip
+                // 2. Metadata & Per-Document Offline Toggle Strip
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -224,13 +237,6 @@ fun DocumentQuickViewDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (document.isLocalEncrypted) {
-                        MiniCardChip(
-                            icon = Icons.Rounded.Lock,
-                            label = ".dloc E2EE",
-                            tint = SemanticColors.EncryptedViolet
-                        )
-                    }
                     MiniCardChip(
                         icon = Icons.Rounded.Shield,
                         label = formatFileSize(document.fileSizeBytes),
@@ -241,6 +247,39 @@ fun DocumentQuickViewDialog(
                             icon = Icons.Rounded.AutoAwesome,
                             label = "OCRia-nano",
                             tint = SemanticColors.ValidEmerald
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    // Per-document Offline Available toggle chip right on the Quick View Card
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(
+                                (if (document.isOfflinePinned) SemanticColors.ValidEmerald else colors.textSecondary)
+                                    .copy(alpha = 0.14f)
+                            )
+                            .border(
+                                1.dp,
+                                (if (document.isOfflinePinned) SemanticColors.ValidEmerald else colors.textSecondary)
+                                    .copy(alpha = 0.45f),
+                                RoundedCornerShape(999.dp)
+                            )
+                            .clickable { onToggleOfflineAvailable(!document.isOfflinePinned) }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (document.isOfflinePinned) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
+                            contentDescription = "Offline Available",
+                            tint = if (document.isOfflinePinned) SemanticColors.ValidEmerald else colors.textSecondary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (document.isOfflinePinned) "Offline ON" else "Offline OFF",
+                            color = if (document.isOfflinePinned) SemanticColors.ValidEmerald else colors.textSecondary,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 }
@@ -420,30 +459,37 @@ fun DocumentQuickViewDialog(
                         }
                     }
 
-                    // Secondary Stylish Action Pills: OCRia Scan | Edit Card | Delete
+                    // Secondary Stylish Action Pills: Move | OCRia | Edit | Delete
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         CardActionPill(
+                            icon = Icons.AutoMirrored.Rounded.DriveFileMove,
+                            label = "Move",
+                            tint = SemanticColors.CloudSkyBlue,
+                            modifier = Modifier.weight(0.95f),
+                            onClick = onMoveToFolder
+                        )
+                        CardActionPill(
                             icon = Icons.Rounded.Refresh,
-                            label = "OCRia Scan",
+                            label = "Scan",
                             tint = SemanticColors.ValidEmerald,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(0.95f),
                             onClick = onRescanWithOcria
                         )
                         CardActionPill(
                             icon = Icons.Rounded.Edit,
-                            label = "Edit Card",
+                            label = "Edit",
                             tint = colors.accent,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(0.9f),
                             onClick = onEditQuickView
                         )
                         CardActionPill(
                             icon = Icons.Rounded.DeleteOutline,
                             label = "Delete",
                             tint = SemanticColors.ConflictCoral,
-                            modifier = Modifier.weight(0.9f),
+                            modifier = Modifier.weight(0.95f),
                             onClick = { confirmDelete = true }
                         )
                     }
@@ -457,7 +503,7 @@ fun DocumentQuickViewDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("Delete Quick View Card?") },
             text = {
-                Text("This removes only the Quick View Card for ${document.fileName}. Your encrypted .dloc document stays safely stored.")
+                Text("This removes only the Quick View Card for ${document.effectiveDisplayName}. Your document stays safely stored.")
             },
             confirmButton = {
                 Button(onClick = {
@@ -711,7 +757,7 @@ fun UploadWithQuickViewDialog(
                         placeholder = { Text("e.g. Papa Bike RC (optional)") },
                         supportingText = {
                             Text(
-                                text = "Backend file stays $fileName (.dloc)",
+                                text = "Original file stays $fileName",
                                 fontSize = 10.sp
                             )
                         },
@@ -910,7 +956,7 @@ fun UploadWithQuickViewDialog(
                     ) {
                         Icon(Icons.Rounded.Lock, null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Encrypt & Save")
+                        Text("Save to Vault")
                     }
                 }
             }
@@ -1248,7 +1294,7 @@ fun PersonalizeDisplayNameDialog(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "Choose a friendly name to view in D Locker (for example: \"Papa Bike RC\"). Your actual encrypted backend file (${document.fileName}) stays unchanged.",
+                        text = "Choose a friendly name to view in D Locker (for example: \"Papa Bike RC\"). Your actual file (${document.fileName}) stays unchanged.",
                         color = colors.textSecondary,
                         fontSize = 12.sp
                     )
@@ -1311,6 +1357,412 @@ fun PersonalizeDisplayNameDialog(
             }
         }
     }
+}
+
+/**
+ * Sleek floating dialog to move any document into another folder in the vault.
+ */
+@Composable
+fun MoveDocumentDialog(
+    document: DocumentEntity,
+    allFolders: List<FolderEntity>,
+    onDismiss: () -> Unit,
+    onMoveToFolder: (FolderEntity) -> Unit
+) {
+    val colors = LocalDLockerColors.current
+    val destinations = remember(allFolders, document.folderId) {
+        allFolders.filter { it.id != document.folderId }
+    }
+    val cardShape = RoundedCornerShape(24.dp)
+    val rimBrush = Brush.linearGradient(
+        listOf(colors.accent.copy(alpha = 0.75f), SemanticColors.EncryptedViolet.copy(alpha = 0.55f))
+    )
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+            shape = cardShape,
+            color = colors.surface,
+            border = BorderStroke(1.2.dp, rimBrush),
+            shadowElevation = 20.dp
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 18.dp, end = 12.dp, top = 16.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.DriveFileMove,
+                        contentDescription = null,
+                        tint = colors.accent,
+                        modifier = Modifier.size(26.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Move Document",
+                            color = colors.textPrimary,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 16.sp
+                        )
+                        Text(
+                            text = document.effectiveDisplayName,
+                            color = colors.textSecondary,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = colors.textSecondary)
+                    }
+                }
+
+                HorizontalDivider(color = colors.glassBorder.copy(alpha = 0.3f))
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (destinations.isEmpty()) {
+                        Text(
+                            text = "Create another folder first to move this document.",
+                            color = colors.textSecondary,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(8.dp)
+                        )
+                    } else {
+                        destinations.forEach { folder ->
+                            val accent = parseHexColor(folder.accentColorHex, colors.accent)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(colors.surfaceElevated.copy(alpha = 0.78f))
+                                    .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                                    .clickable { onMoveToFolder(folder) }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = iconForFolderName(folder.iconName),
+                                    contentDescription = null,
+                                    tint = accent,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = folder.name,
+                                        color = colors.textPrimary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.sp
+                                    )
+                                    Text(
+                                        text = if (folder.storageMode == "LOCAL_ONLY") "Local-Only" else "Synced Folder",
+                                        color = colors.textSecondary,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                    contentDescription = null,
+                                    tint = colors.accent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.navBarBg.copy(alpha = 0.7f))
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = onDismiss) { Text("Cancel") }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Full Home Page Customization dialog:
+ * - Toggle Home sections (Sync Banner, Offline Available Card, Pinned Favorites, Recent Documents)
+ * - Reorder (Up/Down), Rename/Style, or Delete ANY Home Page folder (including starter folders)
+ */
+@Composable
+fun CustomizeHomeDialog(
+    prefs: UserPreferences,
+    rootFolders: List<FolderWithCount>,
+    onDismiss: () -> Unit,
+    onUpdateLayout: (
+        showSyncBanner: Boolean?,
+        showOfflineTile: Boolean?,
+        showFavorites: Boolean?,
+        showRecentDocs: Boolean?
+    ) -> Unit,
+    onReorderFolder: (folderId: Long, moveUp: Boolean) -> Unit,
+    onEditFolder: (FolderWithCount) -> Unit,
+    onDeleteFolder: (Long) -> Unit,
+    onCreateNewFolder: () -> Unit
+) {
+    val colors = LocalDLockerColors.current
+    val cardShape = RoundedCornerShape(24.dp)
+    val rimBrush = Brush.linearGradient(
+        listOf(colors.accent.copy(alpha = 0.75f), SemanticColors.EncryptedViolet.copy(alpha = 0.55f))
+    )
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 20.dp),
+            shape = cardShape,
+            color = colors.surface,
+            border = BorderStroke(1.2.dp, rimBrush),
+            shadowElevation = 20.dp
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 18.dp, end = 12.dp, top = 16.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Tune, contentDescription = null, tint = colors.accent, modifier = Modifier.size(24.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Customize Home Page", color = colors.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                        Text("Show/hide sections & customize folders", color = colors.textSecondary, fontSize = 11.sp)
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = colors.textSecondary)
+                    }
+                }
+
+                HorizontalDivider(color = colors.glassBorder.copy(alpha = 0.3f))
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 460.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("HOME SECTIONS", color = colors.accent, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp, letterSpacing = 0.8.sp)
+                    HomeToggleLine("Google Drive Sync Banner", prefs.showHomeSyncBanner) {
+                        onUpdateLayout(it, null, null, null)
+                    }
+                    HomeToggleLine("Offline Available Card", prefs.showHomeOfflineTile) {
+                        onUpdateLayout(null, it, null, null)
+                    }
+                    HomeToggleLine("Pinned Favorites Strip", prefs.showHomeFavorites) {
+                        onUpdateLayout(null, null, it, null)
+                    }
+                    HomeToggleLine("Recent Documents List", prefs.showHomeRecentDocs) {
+                        onUpdateLayout(null, null, null, it)
+                    }
+
+                    HorizontalDivider(color = colors.glassBorder.copy(alpha = 0.25f))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("HOME FOLDERS (${rootFolders.size})", color = colors.accent, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp, letterSpacing = 0.8.sp)
+                        TextButton(onClick = {
+                            onDismiss()
+                            onCreateNewFolder()
+                        }) {
+                            Icon(Icons.Rounded.Add, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("New Folder", fontSize = 12.sp)
+                        }
+                    }
+
+                    rootFolders.forEachIndexed { index, folder ->
+                        val accent = parseHexColor(folder.accentColorHex, colors.accent)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(colors.surfaceElevated.copy(alpha = 0.72f))
+                                .border(1.dp, accent.copy(alpha = 0.3f), RoundedCornerShape(14.dp))
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(iconForFolderName(folder.iconName), null, tint = accent, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(folder.name, color = colors.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${folder.documentCount} files", color = colors.textSecondary, fontSize = 10.sp)
+                            }
+                            IconButton(
+                                onClick = { onReorderFolder(folder.id, true) },
+                                enabled = index > 0,
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move Up", modifier = Modifier.size(16.dp))
+                            }
+                            IconButton(
+                                onClick = { onReorderFolder(folder.id, false) },
+                                enabled = index < rootFolders.lastIndex,
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move Down", modifier = Modifier.size(16.dp))
+                            }
+                            IconButton(
+                                onClick = { onEditFolder(folder) },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(Icons.Rounded.Edit, contentDescription = "Edit Folder", tint = colors.accent, modifier = Modifier.size(16.dp))
+                            }
+                            IconButton(
+                                onClick = { onDeleteFolder(folder.id) },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete Folder", tint = SemanticColors.ConflictCoral, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.navBarBg.copy(alpha = 0.7f))
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    Button(
+                        onClick = onDismiss,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.syncButtonBg,
+                            contentColor = colors.syncButtonText
+                        )
+                    ) { Text("Done") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeToggleLine(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    val colors = LocalDLockerColors.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+/**
+ * Edit any Home Folder's name, icon, and accent color.
+ */
+@Composable
+fun EditFolderAppearanceDialog(
+    folder: FolderWithCount,
+    onDismiss: () -> Unit,
+    onSave: (newName: String, iconName: String, accentColorHex: String) -> Unit
+) {
+    var name by remember(folder.id) { mutableStateOf(folder.name) }
+    var selectedIcon by remember(folder.id) { mutableStateOf(folder.iconName) }
+    var selectedColor by remember(folder.id) { mutableStateOf(folder.accentColorHex) }
+
+    val iconChoices = listOf(
+        "folder" to "Folder",
+        "directions_car" to "Vehicle",
+        "badge" to "ID",
+        "account_balance" to "Finance",
+        "home" to "Home",
+        "medical_services" to "Health"
+    )
+    val colorChoices = listOf("#00E5FF", "#0EA5E9", "#6366F1", "#10B981", "#F59E0B", "#EC4899", "#A855F7")
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Customize Folder", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Folder Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text("Icon", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    iconChoices.take(3).forEach { (key, label) ->
+                        FilterChip(
+                            selected = selectedIcon == key,
+                            onClick = { selectedIcon = key },
+                            label = { Text(label, fontSize = 11.sp) }
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    iconChoices.drop(3).forEach { (key, label) ->
+                        FilterChip(
+                            selected = selectedIcon == key,
+                            onClick = { selectedIcon = key },
+                            label = { Text(label, fontSize = 11.sp) }
+                        )
+                    }
+                }
+                Text("Accent Color", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    colorChoices.forEach { hex ->
+                        val c = parseHexColor(hex)
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(c)
+                                .border(
+                                    width = if (selectedColor.equals(hex, ignoreCase = true)) 2.5.dp else 1.dp,
+                                    color = if (selectedColor.equals(hex, ignoreCase = true)) Color.White else Color.Transparent,
+                                    shape = CircleShape
+                                )
+                                .clickable { selectedColor = hex }
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = {
+                if (name.isNotBlank()) onSave(name.trim(), selectedIcon, selectedColor)
+            }) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 /**

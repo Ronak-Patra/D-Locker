@@ -14,11 +14,11 @@ interface FolderDao {
         """
         SELECT f.id, f.parent_id, f.drive_folder_id, f.name, f.category_type,
                f.icon_name, f.accent_color_hex, f.storage_mode,
-               f.local_encryption_enabled, f.is_quick_show,
+               f.local_encryption_enabled, f.is_quick_show, f.sort_order,
                (SELECT COUNT(*) FROM documents d WHERE d.folder_id = f.id AND d.is_deleted = 0) AS document_count
         FROM folders f
         WHERE f.parent_id IS NULL AND f.is_deleted = 0
-        ORDER BY f.id ASC
+        ORDER BY f.sort_order ASC, f.id ASC
         """
     )
     fun observeRootFolders(): Flow<List<FolderWithCount>>
@@ -27,14 +27,17 @@ interface FolderDao {
         """
         SELECT f.id, f.parent_id, f.drive_folder_id, f.name, f.category_type,
                f.icon_name, f.accent_color_hex, f.storage_mode,
-               f.local_encryption_enabled, f.is_quick_show,
+               f.local_encryption_enabled, f.is_quick_show, f.sort_order,
                (SELECT COUNT(*) FROM documents d WHERE d.folder_id = f.id AND d.is_deleted = 0) AS document_count
         FROM folders f
         WHERE f.parent_id = :parentId AND f.is_deleted = 0
-        ORDER BY f.name ASC
+        ORDER BY f.sort_order ASC, f.name ASC
         """
     )
     fun observeChildFolders(parentId: Long): Flow<List<FolderWithCount>>
+
+    @Query("SELECT * FROM folders WHERE parent_id IS NULL AND is_deleted = 0 ORDER BY sort_order ASC, id ASC")
+    suspend fun getRootFoldersOnce(): List<FolderEntity>
 
     @Query("SELECT * FROM folders WHERE is_deleted = 0 ORDER BY name ASC")
     fun observeAllActiveFolders(): Flow<List<FolderEntity>>

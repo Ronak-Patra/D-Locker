@@ -48,6 +48,8 @@ data class FolderEntity(
     val isDeleted: Boolean = false,
     @ColumnInfo(name = "deleted_at")
     val deletedAt: Long? = null,
+    @ColumnInfo(name = "sort_order", defaultValue = "0")
+    val sortOrder: Int = 0,
     @ColumnInfo(name = "updated_at")
     val updatedAt: Long = System.currentTimeMillis()
 )
@@ -244,5 +246,6 @@ data class FolderWithCount(
     @ColumnInfo(name = "storage_mode") val storageMode: String,
     @ColumnInfo(name = "local_encryption_enabled") val localEncryptionEnabled: Boolean,
     @ColumnInfo(name = "is_quick_show") val isQuickShow: Boolean,
+    @ColumnInfo(name = "sort_order") val sortOrder: Int = 0,
     @ColumnInfo(name = "document_count") val documentCount: Int
 )

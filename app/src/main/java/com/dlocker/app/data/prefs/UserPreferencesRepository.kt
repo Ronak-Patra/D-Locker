@@ -39,6 +39,10 @@ data class UserPreferences(
     val syncPaused: Boolean = false,
     val autoNamingEnabled: Boolean = true,
     val quickViewEnabled: Boolean = true,
+    val showHomeSyncBanner: Boolean = true,
+    val showHomeOfflineTile: Boolean = true,
+    val showHomeFavorites: Boolean = true,
+    val showHomeRecentDocs: Boolean = true,
     val autoUpdateDailyEnabled: Boolean = true,
     val lastUpdateCheckMillis: Long = 0L,
     val availableUpdate: AppUpdateManifest? = null,
@@ -70,6 +74,10 @@ class UserPreferencesRepository(private val context: Context) {
         val SYNC_PAUSED = booleanPreferencesKey("sync_paused")
         val AUTO_NAMING = booleanPreferencesKey("auto_naming")
         val QUICK_VIEW_ENABLED = booleanPreferencesKey("quick_view_enabled")
+        val SHOW_HOME_SYNC_BANNER = booleanPreferencesKey("show_home_sync_banner")
+        val SHOW_HOME_OFFLINE_TILE = booleanPreferencesKey("show_home_offline_tile")
+        val SHOW_HOME_FAVORITES = booleanPreferencesKey("show_home_favorites")
+        val SHOW_HOME_RECENT_DOCS = booleanPreferencesKey("show_home_recent_docs")
         val AUTO_UPDATE_DAILY = booleanPreferencesKey("auto_update_daily")
         val LAST_UPDATE_CHECK = longPreferencesKey("last_update_check")
         val AVAILABLE_UPDATE_JSON = stringPreferencesKey("available_update_json")
@@ -105,6 +113,10 @@ class UserPreferencesRepository(private val context: Context) {
             syncPaused = p[Keys.SYNC_PAUSED] ?: false,
             autoNamingEnabled = p[Keys.AUTO_NAMING] ?: true,
             quickViewEnabled = p[Keys.QUICK_VIEW_ENABLED] ?: true,
+            showHomeSyncBanner = p[Keys.SHOW_HOME_SYNC_BANNER] ?: true,
+            showHomeOfflineTile = p[Keys.SHOW_HOME_OFFLINE_TILE] ?: true,
+            showHomeFavorites = p[Keys.SHOW_HOME_FAVORITES] ?: true,
+            showHomeRecentDocs = p[Keys.SHOW_HOME_RECENT_DOCS] ?: true,
             autoUpdateDailyEnabled = p[Keys.AUTO_UPDATE_DAILY] ?: true,
             lastUpdateCheckMillis = p[Keys.LAST_UPDATE_CHECK] ?: 0L,
             availableUpdate = updateObj,
@@ -186,6 +198,20 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setQuickViewEnabled(enabled: Boolean) {
         context.dlockerDataStore.edit { it[Keys.QUICK_VIEW_ENABLED] = enabled }
+    }
+
+    suspend fun updateHomeLayout(
+        showSyncBanner: Boolean? = null,
+        showOfflineTile: Boolean? = null,
+        showFavorites: Boolean? = null,
+        showRecentDocs: Boolean? = null
+    ) {
+        context.dlockerDataStore.edit {
+            showSyncBanner?.let { v -> it[Keys.SHOW_HOME_SYNC_BANNER] = v }
+            showOfflineTile?.let { v -> it[Keys.SHOW_HOME_OFFLINE_TILE] = v }
+            showFavorites?.let { v -> it[Keys.SHOW_HOME_FAVORITES] = v }
+            showRecentDocs?.let { v -> it[Keys.SHOW_HOME_RECENT_DOCS] = v }
+        }
     }
 
     suspend fun setAutoUpdateDailyEnabled(enabled: Boolean) {

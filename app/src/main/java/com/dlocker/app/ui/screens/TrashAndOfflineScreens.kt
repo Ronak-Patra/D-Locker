@@ -111,6 +111,8 @@ fun OfflineAvailableScreen(
     onDocumentTap: (DocumentEntity) -> Unit,
     onViewFullDocument: (Long) -> Unit,
     onPersonalizeName: (DocumentEntity) -> Unit,
+    onMoveDocument: (DocumentEntity) -> Unit,
+    onToggleDocumentOffline: (DocumentEntity, Boolean) -> Unit,
     onOpenOrAddQuickView: (DocumentEntity) -> Unit,
     onEditQuickView: (DocumentEntity) -> Unit,
     onScanDocWithOcria: (Long) -> Unit,
@@ -131,7 +133,7 @@ fun OfflineAvailableScreen(
                 }
                 Column {
                     Text("Offline Available (${offlineDocs.size})", color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                    Text("Encrypted .dloc mirrors accessible 100% offline in-app", color = colors.textSecondary, fontSize = 12.sp)
+                    Text("Documents available 100% offline inside D Locker", color = colors.textSecondary, fontSize = 12.sp)
                 }
             }
         }
@@ -153,6 +155,8 @@ fun OfflineAvailableScreen(
                     onOpen = { onDocumentTap(doc) },
                     onViewFull = { onViewFullDocument(doc.id) },
                     onPersonalizeName = { onPersonalizeName(doc) },
+                    onMoveToFolder = { onMoveDocument(doc) },
+                    onToggleOffline = { onToggleDocumentOffline(doc, !doc.isOfflinePinned) },
                     onOpenOrAddQuickView = { onOpenOrAddQuickView(doc) },
                     onEditQuickView = { onEditQuickView(doc) },
                     onScanWithOcria = { onScanDocWithOcria(doc.id) },

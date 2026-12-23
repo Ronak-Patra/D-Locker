@@ -59,6 +59,11 @@ class VaultRepository(
         isQuickShow: Boolean
     ): Long {
         val effectiveEncryption = EncryptionPolicy.shouldEncrypt(storageMode, localEncryptionEnabled)
+        val nextSortOrder = if (parentId == null) {
+            (folderDao.getRootFoldersOnce().maxOfOrNull { it.sortOrder } ?: -1) + 1
+        } else {
+            0
+        }
         val folder = FolderEntity(
             parentId = parentId,
             name = name.trim(),
@@ -68,9 +73,195 @@ class VaultRepository(
             storageMode = storageMode.name,
             localEncryptionEnabled = effectiveEncryption,
             isQuickShow = isQuickShow,
-            expectedSlotsJson = json.encodeToString(template.expectedSlots)
+            expectedSlotsJson = json.encodeToString(template.expectedSlots),
+            sortOrder = nextSortOrder
         )
         return folderDao.insert(folder)
+    }
+
+    suspend fun updateFolderAppearance(
+        folderId: Long,
+        newName: String,
+        iconName: String,
+        accentColorHex: String
+    ) {
+        val folder = folderDao.getFolderById(folderId) ?: return
+        val clean = newName.trim()
+        if (clean.isEmpty()) return
+        folderDao.update(
+            folder.copy(
+                name = clean,
+                iconName = iconName,
+                accentColorHex = accentColorHex,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun deleteFolder(folderId: Long) {
+        folderDao.softDelete(folderId)
+    }
+
+    suspend fun reorderRootFolder(folderId: Long, moveUp: Boolean) {
+        val roots = folderDao.getRootFoldersOnce().toMutableList()
+        val index = roots.indexOfFirst { it.id == folderId }
+        if (index == -1) return
+        val targetIndex = if (moveUp) index - 1 else index + 1
+        if (targetIndex !in roots.indices) return
+        val item = roots.removeAt(index)
+        roots.add(targetIndex, item)
+        roots.forEachIndexed { idx, folder ->
+            if (folder.sortOrder != idx) {
+                folderDao.update(folder.copy(sortOrder = idx))
+            }
+        }
+    }
+
+    /**
+     * Moves a document cleanly into another folder, preserving its original format,
+     * Quick View Card, personalized display name, and enforcing the destination folder's
+     * storage & protection policy.
+     */
+    suspend fun moveDocumentToFolder(docId: Long, targetFolderId: Long): Boolean =
+        withContext(Dispatchers.IO) {
+            val doc = documentDao.getById(docId) ?: return@withContext false
+            if (doc.folderId == targetFolderId) return@withContext false
+            val targetFolder = folderDao.getFolderById(targetFolderId) ?: return@withContext false
+            val prefs = prefsRepo.preferencesFlow.first()
+
+            val targetMode = runCatching { StorageMode.valueOf(targetFolder.storageMode) }
+                .getOrDefault(StorageMode.SERVER_ONLY)
+            val targetEncrypt = EncryptionPolicy.shouldEncrypt(targetMode, targetFolder.localEncryptionEnabled)
+            val targetSegments = buildFolderPathSegments(targetFolder)
+
+            var newLocalUri = doc.localSafUri
+            var newMd5 = doc.md5Checksum
+
+            // Relocate local file if present locally
+            if (!doc.localSafUri.isNullOrBlank() && safStorage.exists(doc.localSafUri)) {
+                val plaintext = safStorage.readDecryptedInMemory(doc.localSafUri, isEncrypted = doc.isLocalEncrypted)
+                try {
+                    val rewritten = safStorage.writeDocumentFile(
+                        safTreeUriString = prefs.safTreeUri,
+                        folderPathSegments = targetSegments,
+                        originalFileName = doc.fileName,
+                        mimeType = doc.mimeType,
+                        sourceStream = ByteArrayInputStream(plaintext),
+                        encrypt = targetEncrypt
+                    )
+                    safStorage.deleteLocalFile(doc.localSafUri)
+                    newLocalUri = rewritten.uriString
+                    newMd5 = rewritten.md5Hex
+                } finally {
+                    plaintext.fill(0)
+                }
+            }
+
+            val isTargetLocalOnly = targetMode == StorageMode.LOCAL_ONLY
+            val updatedSyncState = when {
+                isTargetLocalOnly -> SyncState.LOCAL_ONLY.name
+                doc.driveFileId == null -> SyncState.PENDING_UPLOAD.name
+                else -> doc.syncState
+            }
+
+            documentDao.update(
+                doc.copy(
+                    folderId = targetFolderId,
+                    localSafUri = newLocalUri,
+                    md5Checksum = newMd5,
+                    isLocalEncrypted = targetEncrypt,
+                    syncState = updatedSyncState,
+                    modifiedAt = System.currentTimeMillis()
+                )
+            )
+
+            if (!isTargetLocalOnly && doc.driveFileId == null && newLocalUri != null) {
+                syncQueueDao.enqueue(
+                    SyncQueueEntity(
+                        entityType = "DOCUMENT",
+                        entityId = doc.id,
+                        operation = "UPLOAD",
+                        stagingUri = newLocalUri
+                    )
+                )
+            }
+            true
+        }
+
+    /**
+     * Turns Offline Availability ON or OFF for a single individual document.
+     * - ON: pins the document as Offline Available (fetching from Drive if currently cloud-only
+     *   and an access token is provided, or pinning its existing local copy).
+     * - OFF: unpins from Offline Available; if safely backed up in Google Drive, deletes ONLY
+     *   the local copy to save phone storage while keeping the cloud copy untouched.
+     */
+    suspend fun setDocumentOfflineAvailable(
+        docId: Long,
+        enabled: Boolean,
+        driveDownloadBytes: (suspend (driveFileId: String) -> ByteArray)? = null
+    ): String = withContext(Dispatchers.IO) {
+        val doc = documentDao.getById(docId) ?: return@withContext "Document not found"
+        val folder = folderDao.getFolderById(doc.folderId)
+        val prefs = prefsRepo.preferencesFlow.first()
+
+        if (enabled) {
+            if (!doc.localSafUri.isNullOrBlank() && safStorage.exists(doc.localSafUri)) {
+                documentDao.update(
+                    doc.copy(
+                        isOfflinePinned = true,
+                        modifiedAt = System.currentTimeMillis()
+                    )
+                )
+                return@withContext "\"${doc.effectiveDisplayName}\" is now Offline Available"
+            }
+
+            val driveId = doc.driveFileId
+            if (!driveId.isNullOrBlank() && driveDownloadBytes != null) {
+                val remoteBytes = driveDownloadBytes(driveId)
+                val segments = folder?.let { buildFolderPathSegments(it) } ?: listOf("D-Locker")
+                val stored = safStorage.writeDocumentFile(
+                    safTreeUriString = prefs.safTreeUri,
+                    folderPathSegments = segments,
+                    originalFileName = doc.fileName,
+                    mimeType = doc.mimeType,
+                    sourceStream = ByteArrayInputStream(remoteBytes),
+                    encrypt = !cryptoEngine.hasDlocMagicHeader(remoteBytes)
+                )
+                documentDao.update(
+                    doc.copy(
+                        localSafUri = stored.uriString,
+                        isOfflinePinned = true,
+                        isLocalEncrypted = true,
+                        modifiedAt = System.currentTimeMillis()
+                    )
+                )
+                return@withContext "Downloaded \"${doc.effectiveDisplayName}\" for Offline Access"
+            }
+
+            documentDao.update(doc.copy(isOfflinePinned = true, modifiedAt = System.currentTimeMillis()))
+            "\"${doc.effectiveDisplayName}\" marked Offline Available"
+        } else {
+            val isBackedUpInDrive = !doc.driveFileId.isNullOrBlank()
+            if (isBackedUpInDrive && !doc.localSafUri.isNullOrBlank()) {
+                safStorage.deleteLocalFile(doc.localSafUri)
+                documentDao.update(
+                    doc.copy(
+                        isOfflinePinned = false,
+                        localSafUri = null,
+                        modifiedAt = System.currentTimeMillis()
+                    )
+                )
+                "Removed local offline copy of \"${doc.effectiveDisplayName}\" (Drive copy kept)"
+            } else {
+                documentDao.update(
+                    doc.copy(
+                        isOfflinePinned = false,
+                        modifiedAt = System.currentTimeMillis()
+                    )
+                )
+                "Offline Available turned OFF for \"${doc.effectiveDisplayName}\""
+            }
+        }
     }
 
     /**

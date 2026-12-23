@@ -146,14 +146,14 @@ fun LockScreen(
                 ) {
                     if (!isSetupComplete) {
                         Text(
-                            text = if (showQrImport) "Import Master Vault Key" else "Initialize Zero-Knowledge Vault",
+                            text = if (showQrImport) "Import Vault Key" else "Set Up Your Vault",
                             color = colors.textPrimary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 18.sp
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "All Google Drive and Synced-Offline files are strictly encrypted as .dloc (AES-256-GCM).",
+                            text = "Keep your personal documents privately protected on this device and in Google Drive.",
                             color = colors.textSecondary,
                             fontSize = 12.sp,
                             textAlign = TextAlign.Center
@@ -280,7 +280,7 @@ fun LockScreen(
                         ) {
                             Icon(Icons.Rounded.Key, contentDescription = null)
                             Spacer(Modifier.size(8.dp))
-                            Text(if (showQrImport) "Import & Unlock Vault" else "Create Encrypted Vault")
+                            Text(if (showQrImport) "Import & Unlock Vault" else "Create Private Vault")
                         }
 
                         Spacer(Modifier.height(8.dp))

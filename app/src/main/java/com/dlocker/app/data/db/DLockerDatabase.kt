@@ -21,7 +21,7 @@ import kotlinx.serialization.json.Json
         SyncQueueEntity::class,
         DocumentVersionEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class DLockerDatabase : RoomDatabase() {
@@ -47,6 +47,12 @@ abstract class DLockerDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE folders ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun getInstance(context: Context): DLockerDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -54,7 +60,7 @@ abstract class DLockerDatabase : RoomDatabase() {
                     DLockerDatabase::class.java,
                     "dlocker_vault.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .fallbackToDestructiveMigration()
                     .build()
                     .also { INSTANCE = it }

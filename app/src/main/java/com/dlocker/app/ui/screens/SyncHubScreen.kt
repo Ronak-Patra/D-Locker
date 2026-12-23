@@ -86,7 +86,7 @@ fun SyncHubScreen(
                         maxLines = 1
                     )
                     Text(
-                        text = "Server-Master One-Sided Encrypted Sync (.dloc)",
+                        text = "One-Way Cloud Sync (My Drive / D-Locker)",
                         color = colors.textSecondary,
                         fontSize = 12.sp,
                         maxLines = 2,
@@ -123,14 +123,14 @@ fun SyncHubScreen(
                 StorageMetricCard(
                     title = "Drive Master",
                     value = formatFileSize(driveTotalBytes),
-                    subtitle = "Mandatory .dloc",
+                    subtitle = "Cloud Vault",
                     color = SemanticColors.CloudSkyBlue,
                     modifier = Modifier.weight(1f)
                 )
                 StorageMetricCard(
                     title = "Offline Mirror",
                     value = formatFileSize(offlineMirrorBytes),
-                    subtitle = "Local SAF .dloc",
+                    subtitle = "Local Offline",
                     color = SemanticColors.ValidEmerald,
                     modifier = Modifier.weight(1f)
                 )
@@ -187,7 +187,7 @@ fun SyncHubScreen(
                                 fontSize = 13.sp
                             )
                             Text(
-                                text = item.lastError ?: "Encrypted .dloc queued for direct Drive upload",
+                                text = item.lastError ?: "Queued for direct Google Drive upload",
                                 color = if (item.lastError != null) SemanticColors.ConflictCoral else colors.textSecondary,
                                 fontSize = 11.sp,
                                 maxLines = 2,
@@ -312,7 +312,7 @@ fun SyncHubScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = if (doc.isOfflinePinned) "Stored Offline (.dloc)" else "Cloud Only",
+                                text = if (doc.isOfflinePinned) "Available Offline" else "Cloud Only",
                                 color = colors.textSecondary,
                                 fontSize = 11.sp
                             )

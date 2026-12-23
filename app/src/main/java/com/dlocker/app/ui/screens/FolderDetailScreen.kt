@@ -78,6 +78,8 @@ fun FolderDetailScreen(
     onDocumentTap: (DocumentEntity) -> Unit,
     onViewFullDocument: (Long) -> Unit,
     onPersonalizeName: (DocumentEntity) -> Unit,
+    onMoveDocument: (DocumentEntity) -> Unit,
+    onToggleDocumentOffline: (DocumentEntity, Boolean) -> Unit,
     onOpenOrAddQuickView: (DocumentEntity) -> Unit,
     onEditQuickView: (DocumentEntity) -> Unit,
     onScanDocWithOcria: (Long) -> Unit,
@@ -188,13 +190,13 @@ fun FolderDetailScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Offline Availability (.dloc Mirror)",
+                                    text = "Offline Availability",
                                     color = colors.textPrimary,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 14.sp
                                 )
                                 Text(
-                                    text = "Keeps one-way encrypted .dloc copies in local SAF folder",
+                                    text = "Keep private offline copies on this device",
                                     color = colors.textSecondary,
                                     fontSize = 11.sp
                                 )
@@ -216,7 +218,7 @@ fun FolderDetailScreen(
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = "Mandatory Cloud & Offline .dloc E2EE Locked ON",
+                                text = "Private Vault Protection Active",
                                 color = SemanticColors.EncryptedViolet,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -230,14 +232,14 @@ fun FolderDetailScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Local-Only .dloc Encryption",
+                                    text = "Local-Only Vault Protection",
                                     color = colors.textPrimary,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 14.sp
                                 )
                                 Text(
-                                    text = if (folder.localEncryptionEnabled) "Encrypted as .dloc locally"
-                                    else "Plain local files (excluded from Drive sync)",
+                                    text = if (folder.localEncryptionEnabled) "Protected locally on this device"
+                                    else "Standard local files (not synced)",
                                     color = colors.textSecondary,
                                     fontSize = 11.sp
                                 )
@@ -395,6 +397,8 @@ fun FolderDetailScreen(
                     onOpen = { onDocumentTap(doc) },
                     onViewFull = { onViewFullDocument(doc.id) },
                     onPersonalizeName = { onPersonalizeName(doc) },
+                    onMoveToFolder = { onMoveDocument(doc) },
+                    onToggleOffline = { onToggleDocumentOffline(doc, !doc.isOfflinePinned) },
                     onOpenOrAddQuickView = { onOpenOrAddQuickView(doc) },
                     onEditQuickView = { onEditQuickView(doc) },
                     onScanWithOcria = { onScanDocWithOcria(doc.id) },
@@ -502,7 +506,7 @@ fun FolderDetailScreen(
             title = { Text("Remove Local Offline Copies?") },
             text = {
                 Text(
-                    "Turning Offline Mode OFF deletes ONLY the local SAF .dloc copies on this phone to free storage. Your master encrypted .dloc files on Google Drive remain completely untouched."
+                    "Turning Offline Mode OFF removes ONLY the local offline copies on this phone to free storage. Your copies in Google Drive remain completely untouched."
                 )
             },
             confirmButton = {

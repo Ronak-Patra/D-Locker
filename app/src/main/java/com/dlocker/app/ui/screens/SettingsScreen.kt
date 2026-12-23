@@ -278,19 +278,19 @@ fun SettingsScreen(
             }
         }
 
-        // 2. Security & Strict .dloc E2EE Policy
+        // 2. Security & Privacy
         item {
-            SectionTitle("Security & Strict .dloc E2EE")
+            SectionTitle("Security & Privacy")
             GlassCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.Lock, null, tint = SemanticColors.EncryptedViolet, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Cloud & Synced-Offline .dloc E2EE", color = colors.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                            Text("AES-256-GCM Tink Streaming — Mandatory & Locked ON", color = colors.textSecondary, fontSize = 11.sp)
+                            Text("Private Cloud & Offline Protection", color = colors.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                            Text("All synced and offline copies are privately protected automatically", color = colors.textSecondary, fontSize = 11.sp)
                         }
-                        StatusPill(label = "LOCKED ON", color = SemanticColors.EncryptedViolet)
+                        StatusPill(label = "PROTECTED", color = SemanticColors.EncryptedViolet)
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -446,7 +446,7 @@ fun SettingsScreen(
 
                     ToggleSettingRow(
                         title = "Wi-Fi-Only Sync",
-                        subtitle = "Restrict Google Drive .dloc transfers to unmetered networks",
+                        subtitle = "Restrict Google Drive transfers to unmetered Wi-Fi networks",
                         checked = prefs.wifiOnlySync,
                         onCheckedChange = onToggleWifiOnly
                     )
@@ -591,7 +591,7 @@ fun SettingsScreen(
                         onCheckedChange = onToggleHighContrast
                     )
                     ToggleSettingRow(
-                        title = "Encrypted Blur FX",
+                        title = "Soft Blur Glass FX",
                         subtitle = "Soft ambient blur styling on glass surfaces",
                         checked = prefs.encryptedBlurFx,
                         onCheckedChange = onToggleBlurFx
@@ -691,7 +691,7 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "Scan or copy this key on your secondary device to decrypt shared Google Drive .dloc files.",
+                        text = "Scan or copy this key on your secondary device to unlock your shared Google Drive vault.",
                         fontSize = 12.sp
                     )
                     if (qrBmp != null) {

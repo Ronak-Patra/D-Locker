@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.view.WindowManager
 import android.graphics.Color as AndroidColor
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -41,10 +42,14 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dlocker.app.data.db.DocumentEntity
+import com.dlocker.app.data.db.FolderWithCount
 import com.dlocker.app.ui.components.AmbientVaultBackground
 import com.dlocker.app.ui.components.BatchOcriaScanDialog
+import com.dlocker.app.ui.components.CustomizeHomeDialog
 import com.dlocker.app.ui.components.DLockerBottomBar
 import com.dlocker.app.ui.components.DocumentQuickViewDialog
+import com.dlocker.app.ui.components.EditFolderAppearanceDialog
+import com.dlocker.app.ui.components.MoveDocumentDialog
 import com.dlocker.app.ui.components.PersonalizeDisplayNameDialog
 import com.dlocker.app.ui.components.QuickViewEditorDialog
 import com.dlocker.app.ui.components.UploadWithQuickViewDialog
@@ -218,11 +223,15 @@ private fun DLockerAppRoot(
         return
     }
 
-    // Quick View, Personalize Name & Batch OCRia-nano Dialog States
+    // Quick View, Personalize Name, Move, Customize Home & Batch OCRia-nano Dialog States
     var pendingUploadForQuickView by remember { mutableStateOf<Triple<Long, Uri, String?>?>(null) }
     var activeQuickViewDocId by remember { mutableStateOf<Long?>(null) }
     var editingQuickViewDoc by remember { mutableStateOf<DocumentEntity?>(null) }
     var renamingDoc by remember { mutableStateOf<DocumentEntity?>(null) }
+    var movingDoc by remember { mutableStateOf<DocumentEntity?>(null) }
+    var showCustomizeHome by remember { mutableStateOf(false) }
+    var editingFolderAppearance by remember { mutableStateOf<FolderWithCount?>(null) }
+    var showCreateRootFolderDialog by remember { mutableStateOf(false) }
     var batchScanScope by remember { mutableStateOf<Pair<Long?, String>?>(null) }
 
     fun navigateTo(route: AppRoute) {
@@ -232,6 +241,19 @@ private fun DLockerAppRoot(
     fun navigateBack() {
         if (routeStack.size > 1) {
             routeStack = routeStack.dropLast(1)
+        } else if (selectedTab != 0) {
+            selectedTab = 0
+        }
+    }
+
+    // Intercept Android System Back Button/Gesture so pressing Back ALWAYS returns to previous screen / App Home Page
+    // instead of exiting straight to the mobile phone home screen!
+    val canHandleBackInApp = routeStack.size > 1 || selectedTab != 0 || searchQuery.isNotBlank()
+    BackHandler(enabled = canHandleBackInApp) {
+        when {
+            routeStack.size > 1 -> routeStack = routeStack.dropLast(1)
+            selectedTab != 0 -> selectedTab = 0
+            searchQuery.isNotBlank() -> viewModel.setSearchQuery("")
         }
     }
 
@@ -427,10 +449,15 @@ private fun DLockerAppRoot(
                             availableUpdate = prefs.availableUpdate,
                             updateDownloadProgress = updateDownloadProgress,
                             batchScanStatus = batchScanStatus,
+                            showSyncBanner = prefs.showHomeSyncBanner,
+                            showOfflineTile = prefs.showHomeOfflineTile,
+                            showFavorites = prefs.showHomeFavorites,
+                            showRecentDocs = prefs.showHomeRecentDocs,
                             onSearchQueryChange = viewModel::setSearchQuery,
                             onQuickScanClick = { launchDocumentScanner(rootFolders.firstOrNull()?.id) },
                             onSyncNowClick = { startGoogleSignInOrSync() },
                             onQuickLockClick = { viewModel.lockVault() },
+                            onCustomizeHomeClick = { showCustomizeHome = true },
                             onDownloadUpdateClick = {
                                 viewModel.downloadAndInstallAvailableUpdate { intent ->
                                     context.startActivity(intent)
@@ -441,6 +468,10 @@ private fun DLockerAppRoot(
                             onDocumentTap = ::handleDocumentTap,
                             onViewFullDocument = { docId -> navigateTo(AppRoute.InAppViewer(docId)) },
                             onPersonalizeName = { doc -> renamingDoc = doc },
+                            onMoveDocument = { doc -> movingDoc = doc },
+                            onToggleDocumentOffline = { doc, enabled ->
+                                viewModel.toggleDocumentOfflineAvailable(doc.id, enabled)
+                            },
                             onOpenOrAddQuickView = ::handleOpenOrAddQuickView,
                             onEditQuickView = { doc -> editingQuickViewDoc = doc },
                             onScanDocWithOcria = viewModel::scanSingleDocumentWithOcria,
@@ -545,6 +576,10 @@ private fun DLockerAppRoot(
                                 onDocumentTap = ::handleDocumentTap,
                                 onViewFullDocument = { docId -> navigateTo(AppRoute.InAppViewer(docId)) },
                                 onPersonalizeName = { doc -> renamingDoc = doc },
+                                onMoveDocument = { doc -> movingDoc = doc },
+                                onToggleDocumentOffline = { doc, enabled ->
+                                    viewModel.toggleDocumentOfflineAvailable(doc.id, enabled)
+                                },
                                 onOpenOrAddQuickView = ::handleOpenOrAddQuickView,
                                 onEditQuickView = { doc -> editingQuickViewDoc = doc },
                                 onScanDocWithOcria = viewModel::scanSingleDocumentWithOcria,
@@ -598,6 +633,10 @@ private fun DLockerAppRoot(
                                 loadBytes = { viewModel.loadDecryptedDocumentBytes(d) },
                                 onBack = { navigateBack() },
                                 onPersonalizeName = { renamingDoc = d },
+                                onMoveToFolder = { movingDoc = d },
+                                onToggleOfflineAvailable = { enabled ->
+                                    viewModel.toggleDocumentOfflineAvailable(d.id, enabled)
+                                },
                                 onOpenQuickView = { handleOpenOrAddQuickView(d) },
                                 onPrint = { decrypted ->
                                     viewModel.exportManager.printDocument(
@@ -638,6 +677,10 @@ private fun DLockerAppRoot(
                         onDocumentTap = ::handleDocumentTap,
                         onViewFullDocument = { docId -> navigateTo(AppRoute.InAppViewer(docId)) },
                         onPersonalizeName = { doc -> renamingDoc = doc },
+                        onMoveDocument = { doc -> movingDoc = doc },
+                        onToggleDocumentOffline = { doc, enabled ->
+                            viewModel.toggleDocumentOfflineAvailable(doc.id, enabled)
+                        },
                         onOpenOrAddQuickView = ::handleOpenOrAddQuickView,
                         onEditQuickView = { doc -> editingQuickViewDoc = doc },
                         onScanDocWithOcria = viewModel::scanSingleDocumentWithOcria,
@@ -691,6 +734,13 @@ private fun DLockerAppRoot(
                         activeQuickViewDocId = null
                         navigateTo(AppRoute.InAppViewer(doc.id))
                     },
+                    onToggleOfflineAvailable = { enabled ->
+                        viewModel.toggleDocumentOfflineAvailable(doc.id, enabled)
+                    },
+                    onMoveToFolder = {
+                        activeQuickViewDocId = null
+                        movingDoc = doc
+                    },
                     onEditQuickView = {
                         activeQuickViewDocId = null
                         editingQuickViewDoc = doc
@@ -728,7 +778,65 @@ private fun DLockerAppRoot(
         )
     }
 
-    // 4. Batch Scan Already-Uploaded Documents with Inbuilt OCRia-nano Dialog
+    // 4. Move Document to Another Folder Dialog
+    movingDoc?.let { doc ->
+        MoveDocumentDialog(
+            document = doc,
+            allFolders = allFolders,
+            onDismiss = { movingDoc = null },
+            onMoveToFolder = { targetFolder ->
+                viewModel.moveDocumentToFolder(doc.id, targetFolder.id, targetFolder.name)
+                movingDoc = null
+            }
+        )
+    }
+
+    // 5. Customize Home Page Dialog (Sections + Reorder/Edit/Delete Folders)
+    if (showCustomizeHome) {
+        CustomizeHomeDialog(
+            prefs = prefs,
+            rootFolders = rootFolders,
+            onDismiss = { showCustomizeHome = false },
+            onUpdateLayout = viewModel::updateHomeLayout,
+            onReorderFolder = viewModel::reorderRootFolder,
+            onEditFolder = { folder -> editingFolderAppearance = folder },
+            onDeleteFolder = { folderId -> viewModel.deleteFolder(folderId) },
+            onCreateNewFolder = { showCreateRootFolderDialog = true }
+        )
+    }
+
+    editingFolderAppearance?.let { folder ->
+        EditFolderAppearanceDialog(
+            folder = folder,
+            onDismiss = { editingFolderAppearance = null },
+            onSave = { newName, iconName, colorHex ->
+                viewModel.updateFolderAppearance(folder.id, newName, iconName, colorHex)
+                editingFolderAppearance = null
+            }
+        )
+    }
+
+    if (showCreateRootFolderDialog) {
+        com.dlocker.app.ui.screens.CreateFolderDialog(
+            title = "Create Custom Folder",
+            onDismiss = { showCreateRootFolderDialog = false },
+            onConfirm = { name, mode, localEncrypt, tpl, quickShow ->
+                viewModel.createFolder(
+                    name = name,
+                    parentId = null,
+                    storageMode = mode,
+                    localEncryptionEnabled = localEncrypt,
+                    iconName = tpl.defaultIcon,
+                    accentColorHex = tpl.defaultAccentHex,
+                    template = tpl,
+                    isQuickShow = quickShow
+                )
+                showCreateRootFolderDialog = false
+            }
+        )
+    }
+
+    // 6. Batch Scan Already-Uploaded Documents with Inbuilt OCRia-nano Dialog
     batchScanScope?.let { (folderId, scopeLabel) ->
         BatchOcriaScanDialog(
             scopeLabel = scopeLabel,
@@ -751,7 +859,7 @@ private fun DLockerAppRoot(
             title = { Text("Save ${incomingSharedUris.size} file(s) to D Locker") },
             text = {
                 Column {
-                    Text("Choose destination folder (saved in original format as encrypted .dloc):")
+                    Text("Choose destination folder (saved in original format):")
                     allFolders.take(8).forEach { folder ->
                         TextButton(
                             onClick = {

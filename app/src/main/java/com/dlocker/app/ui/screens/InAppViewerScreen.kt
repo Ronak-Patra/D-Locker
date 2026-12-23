@@ -40,7 +40,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.Info
@@ -117,6 +120,8 @@ fun InAppViewerScreen(
     loadBytes: suspend () -> Result<ByteArray>,
     onBack: () -> Unit,
     onPersonalizeName: () -> Unit,
+    onMoveToFolder: () -> Unit,
+    onToggleOfflineAvailable: (Boolean) -> Unit,
     onOpenQuickView: () -> Unit,
     onPrint: (ByteArray) -> Unit,
     onShareExport: (ShareExportOptions) -> Unit,
@@ -157,78 +162,108 @@ fun InAppViewerScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Top Viewer Action Bar
-        Row(
+        // 2-Row Viewer Header: Row 1 gives the FULL width to the document name (never cut to "IMG - 2..."),
+        // Row 2 holds metadata + comfortable action buttons!
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(colors.navBarBg)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 8.dp, vertical = 6.dp)
         ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colors.textPrimary)
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = document.effectiveDisplayName,
-                    color = colors.textPrimary,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.Lock,
-                        contentDescription = null,
-                        tint = SemanticColors.EncryptedViolet,
-                        modifier = Modifier.size(12.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
+            // Row 1: Back + Full Readable Document Name (wraps up to 2 lines cleanly)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colors.textPrimary)
+                }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 10.dp)
+                ) {
                     Text(
-                        text = "In-App • ${InAppDocumentRouter.badgeLabelForFile(document.fileName)} • ${formatFileSize(document.fileSizeBytes)}",
+                        text = document.effectiveDisplayName,
+                        color = colors.textPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        lineHeight = 20.sp
+                    )
+                    Text(
+                        text = "${InAppDocumentRouter.badgeLabelForFile(document.fileName)} • ${formatFileSize(document.fileSizeBytes)}" +
+                            if (document.isOfflinePinned) " • Offline Available" else "",
                         color = colors.textSecondary,
-                        fontSize = 11.sp
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
-            IconButton(onClick = onPersonalizeName) {
-                Icon(
-                    imageVector = Icons.Rounded.DriveFileRenameOutline,
-                    contentDescription = "Personalize Display Name",
-                    tint = colors.accent
-                )
-            }
-            if (viewerKind == InAppViewerKind.PDF) {
-                IconButton(onClick = { nightModePdf = !nightModePdf }) {
+
+            // Row 2: Clean Horizontally-Scrollable Action Strip (Offline, Rename, Move, Quick View, Night PDF, Info, Print, Share)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(start = 6.dp, end = 6.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                IconButton(onClick = { onToggleOfflineAvailable(!document.isOfflinePinned) }) {
                     Icon(
-                        imageVector = if (nightModePdf) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                        contentDescription = "Night Mode PDF",
+                        imageVector = if (document.isOfflinePinned) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
+                        contentDescription = if (document.isOfflinePinned) "Offline ON" else "Offline OFF",
+                        tint = if (document.isOfflinePinned) SemanticColors.ValidEmerald else colors.textSecondary
+                    )
+                }
+                IconButton(onClick = onPersonalizeName) {
+                    Icon(
+                        imageVector = Icons.Rounded.DriveFileRenameOutline,
+                        contentDescription = "Personalize Name",
                         tint = colors.accent
                     )
                 }
-            }
-            IconButton(onClick = onOpenQuickView) {
-                Icon(
-                    imageVector = Icons.Rounded.ViewAgenda,
-                    contentDescription = "Quick View Card",
-                    tint = if (!document.quickViewJson.isNullOrBlank()) colors.accent else colors.textSecondary
-                )
-            }
-            IconButton(onClick = { showInfoDialog = true }) {
-                Icon(Icons.Rounded.Info, contentDescription = "Metadata & OCR", tint = colors.textPrimary)
-            }
-            IconButton(
-                onClick = { decryptedBytes?.let(onPrint) },
-                enabled = decryptedBytes != null
-            ) {
-                Icon(Icons.Rounded.Print, contentDescription = "Print", tint = colors.textPrimary)
-            }
-            IconButton(
-                onClick = { showShareDialog = true },
-                enabled = decryptedBytes != null
-            ) {
-                Icon(Icons.Rounded.Share, contentDescription = "Secure Share / Export", tint = colors.accent)
+                IconButton(onClick = onMoveToFolder) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.DriveFileMove,
+                        contentDescription = "Move to Folder",
+                        tint = SemanticColors.CloudSkyBlue
+                    )
+                }
+                IconButton(onClick = onOpenQuickView) {
+                    Icon(
+                        imageVector = Icons.Rounded.ViewAgenda,
+                        contentDescription = "Quick View Card",
+                        tint = if (!document.quickViewJson.isNullOrBlank()) colors.accent else colors.textSecondary
+                    )
+                }
+                if (viewerKind == InAppViewerKind.PDF) {
+                    IconButton(onClick = { nightModePdf = !nightModePdf }) {
+                        Icon(
+                            imageVector = if (nightModePdf) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                            contentDescription = "Night Mode PDF",
+                            tint = colors.accent
+                        )
+                    }
+                }
+                IconButton(onClick = { showInfoDialog = true }) {
+                    Icon(Icons.Rounded.Info, contentDescription = "Document Info", tint = colors.textPrimary)
+                }
+                IconButton(
+                    onClick = { decryptedBytes?.let(onPrint) },
+                    enabled = decryptedBytes != null
+                ) {
+                    Icon(Icons.Rounded.Print, contentDescription = "Print", tint = colors.textPrimary)
+                }
+                IconButton(
+                    onClick = { showShareDialog = true },
+                    enabled = decryptedBytes != null
+                ) {
+                    Icon(Icons.Rounded.Share, contentDescription = "Share / Export", tint = colors.accent)
+                }
             }
         }
 
@@ -244,7 +279,7 @@ fun InAppViewerScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator(color = colors.accent)
                         Spacer(Modifier.height(10.dp))
-                        Text("Decrypting .dloc in memory...", color = colors.textSecondary, fontSize = 13.sp)
+                        Text("Opening document...", color = colors.textSecondary, fontSize = 13.sp)
                     }
                 }
                 errorMessage != null -> {
@@ -340,8 +375,8 @@ fun InAppViewerScreen(
                     Text("Backend File: ${document.fileName}", style = MonoTextStyle)
                     Text("MIME: ${document.mimeType}", style = MonoTextStyle)
                     Text("Size: ${formatFileSize(document.fileSizeBytes)}", style = MonoTextStyle)
-                    Text("MD5: ${document.md5Checksum.ifBlank { "N/A" }}", style = MonoTextStyle)
-                    Text("Encryption: ${if (document.isLocalEncrypted) "AES-256-GCM (.dloc)" else "Plain Local-Only"}", style = MonoTextStyle)
+                    Text("Offline Available: ${if (document.isOfflinePinned) "ON" else "OFF"}", style = MonoTextStyle)
+                    Text("Protection: ${if (document.isLocalEncrypted) "Private Vault Protected" else "Standard Local"}", style = MonoTextStyle)
                     if (versions.isNotEmpty()) {
                         Spacer(Modifier.height(4.dp))
                         Text("Archived Versions (.archive/):", fontWeight = FontWeight.Bold)
@@ -717,7 +752,7 @@ private fun SecureShareDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Decrypts on-the-fly for export only; original .dloc vault file stays untouched.",
+                    text = "Prepares a copy for sharing only; your original vault document stays untouched.",
                     fontSize = 12.sp
                 )
                 Row(

@@ -187,7 +187,7 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
                 prefsRepo.setBiometricEnabled(enableBiometric)
                 key.fill(0)
                 _isUnlocked.value = true
-                showMessage("Vault created with AES-256-GCM (.dloc) encryption")
+                showMessage("Your private vault is ready")
             }.onFailure {
                 showMessage("Vault setup error: ${it.message}")
             }
@@ -360,6 +360,66 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun updateFolderAppearance(folderId: Long, newName: String, iconName: String, accentColorHex: String) {
+        viewModelScope.launch {
+            repo.updateFolderAppearance(folderId, newName, iconName, accentColorHex)
+            showMessage("Updated folder \"$newName\"")
+        }
+    }
+
+    fun deleteFolder(folderId: Long) {
+        viewModelScope.launch {
+            repo.deleteFolder(folderId)
+            showMessage("Folder moved to Trash")
+        }
+    }
+
+    fun reorderRootFolder(folderId: Long, moveUp: Boolean) {
+        viewModelScope.launch {
+            repo.reorderRootFolder(folderId, moveUp)
+        }
+    }
+
+    fun moveDocumentToFolder(docId: Long, targetFolderId: Long, targetFolderName: String) {
+        viewModelScope.launch {
+            runCatching {
+                val moved = repo.moveDocumentToFolder(docId, targetFolderId)
+                if (moved) showMessage("Moved to \"$targetFolderName\"")
+            }.onFailure {
+                showMessage("Move failed: ${it.message}")
+            }
+        }
+    }
+
+    fun toggleDocumentOfflineAvailable(docId: Long, enabled: Boolean) {
+        viewModelScope.launch {
+            runCatching {
+                val token = container.googleAuthManager.getCachedAccessToken()
+                val msg = repo.setDocumentOfflineAvailable(
+                    docId = docId,
+                    enabled = enabled,
+                    driveDownloadBytes = if (!token.isNullOrBlank()) {
+                        { driveId -> container.driveApiClient.downloadFileBytes(token, driveId) }
+                    } else null
+                )
+                showMessage(msg)
+            }.onFailure {
+                showMessage("Offline toggle failed: ${it.message}")
+            }
+        }
+    }
+
+    fun updateHomeLayout(
+        showSyncBanner: Boolean? = null,
+        showOfflineTile: Boolean? = null,
+        showFavorites: Boolean? = null,
+        showRecentDocs: Boolean? = null
+    ) {
+        viewModelScope.launch {
+            prefsRepo.updateHomeLayout(showSyncBanner, showOfflineTile, showFavorites, showRecentDocs)
+        }
+    }
+
     fun importUriToFolder(
         folderId: Long,
         uri: Uri,
@@ -472,7 +532,7 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             runCatching {
                 repo.importDocumentFromUri(folderId, pdfUri, customFileName = fileName)
-                showMessage("Scanned & encrypted $fileName.dloc")
+                showMessage("Scanned & saved $fileName")
             }.onFailure {
                 showMessage("Scan save failed: ${it.message}")
             }
@@ -507,8 +567,8 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repo.setFolderOfflineMode(folderId, enabled)
             showMessage(
-                if (enabled) "Offline .dloc mirror enabled"
-                else "Local offline .dloc copies deleted (Drive master untouched)"
+                if (enabled) "Folder Offline Access enabled"
+                else "Local offline copies removed (Google Drive copy untouched)"
             )
         }
     }
@@ -517,8 +577,8 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repo.setLocalOnlyFolderEncryption(folderId, enabled)
             showMessage(
-                if (enabled) "Local-Only folder encrypted (.dloc)"
-                else "Local-Only folder switched to plain files"
+                if (enabled) "Local folder protection turned ON"
+                else "Local folder switched to standard files"
             )
         }
     }
