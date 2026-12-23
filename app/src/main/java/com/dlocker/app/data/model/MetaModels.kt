@@ -68,14 +68,6 @@ data class VaultIndexBackup(
 )
 
 @Serializable
-data class AppUpdateManifest(
-    val versionCode: Int,
-    val versionName: String,
-    val changelog: String = "",
-    val apkUrl: String = ""
-)
-
-@Serializable
 data class OcrStructuredResult(
     val markdownText: String,
     val detectedFields: Map<String, String> = emptyMap(),

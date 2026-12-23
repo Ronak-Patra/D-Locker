@@ -206,8 +206,6 @@ private fun DLockerAppRoot(
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
     val isSigningInGoogle by viewModel.isSigningInGoogle.collectAsStateWithLifecycle()
-    val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsStateWithLifecycle()
-    val updateDownloadProgress by viewModel.updateDownloadProgress.collectAsStateWithLifecycle()
     val batchScanStatus by viewModel.batchScanStatus.collectAsStateWithLifecycle()
     val incomingSharedUris by viewModel.incomingSharedUris.collectAsStateWithLifecycle()
 
@@ -446,8 +444,6 @@ private fun DLockerAppRoot(
                             lastSyncTimeMillis = prefs.lastSyncTimeMillis,
                             isSyncing = isSyncing,
                             driveConnected = !prefs.driveAccountEmail.isNullOrBlank(),
-                            availableUpdate = prefs.availableUpdate,
-                            updateDownloadProgress = updateDownloadProgress,
                             batchScanStatus = batchScanStatus,
                             showSyncBanner = prefs.showHomeSyncBanner,
                             showOfflineTile = prefs.showHomeOfflineTile,
@@ -458,11 +454,6 @@ private fun DLockerAppRoot(
                             onSyncNowClick = { startGoogleSignInOrSync() },
                             onQuickLockClick = { viewModel.lockVault() },
                             onCustomizeHomeClick = { showCustomizeHome = true },
-                            onDownloadUpdateClick = {
-                                viewModel.downloadAndInstallAvailableUpdate { intent ->
-                                    context.startActivity(intent)
-                                }
-                            },
                             onOpenFolder = { id -> navigateTo(AppRoute.FolderDetail(id)) },
                             onOpenOfflineCollection = { navigateTo(AppRoute.OfflineCollection) },
                             onDocumentTap = ::handleDocumentTap,
@@ -513,8 +504,6 @@ private fun DLockerAppRoot(
                             keyFingerprint = viewModel.cryptoEngine.getKeyFingerprint(),
                             runtimeOAuthInfo = viewModel.getRuntimeOAuthSignatureInfo(),
                             biometricStatus = viewModel.biometricManager.getBiometricStatus(),
-                            isCheckingUpdate = isCheckingUpdate,
-                            updateDownloadProgress = updateDownloadProgress,
                             isSigningInGoogle = isSigningInGoogle,
                             isOcriaBundled = viewModel.isInbuiltOcriaReady(),
                             batchScanStatus = batchScanStatus,
@@ -546,13 +535,6 @@ private fun DLockerAppRoot(
                             onOpenBatchOcriaScan = { batchScanScope = null to "entire Vault" },
                             onGoogleSignInAndSync = { startGoogleSignInOrSync() },
                             onGoogleSignOut = viewModel::signOutGoogleAccount,
-                            onToggleDailyAutoUpdate = viewModel::setDailyAutoUpdateEnabled,
-                            onCheckUpdatesNow = viewModel::checkForUpdatesNow,
-                            onDownloadAndInstallUpdate = {
-                                viewModel.downloadAndInstallAvailableUpdate { intent ->
-                                    context.startActivity(intent)
-                                }
-                            },
                             onOpenTrashBin = { navigateTo(AppRoute.TrashBin) },
                             onShowMessage = viewModel::showMessage
                         )

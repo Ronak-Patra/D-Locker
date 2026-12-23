@@ -42,7 +42,6 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.Sync
-import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material3.AlertDialog
@@ -78,7 +77,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dlocker.app.data.db.DocumentEntity
 import com.dlocker.app.data.db.FolderWithCount
-import com.dlocker.app.data.model.AppUpdateManifest
 import com.dlocker.app.data.model.DocumentCategoryTemplate
 import com.dlocker.app.data.model.DocumentQuickViewCard
 import com.dlocker.app.data.model.StorageMode
@@ -109,8 +107,6 @@ fun VaultHomeScreen(
     lastSyncTimeMillis: Long,
     isSyncing: Boolean,
     driveConnected: Boolean,
-    availableUpdate: AppUpdateManifest?,
-    updateDownloadProgress: Int?,
     batchScanStatus: String?,
     showSyncBanner: Boolean,
     showOfflineTile: Boolean,
@@ -121,7 +117,6 @@ fun VaultHomeScreen(
     onSyncNowClick: () -> Unit,
     onQuickLockClick: () -> Unit,
     onCustomizeHomeClick: () -> Unit,
-    onDownloadUpdateClick: () -> Unit,
     onOpenFolder: (Long) -> Unit,
     onOpenOfflineCollection: () -> Unit,
     onDocumentTap: (DocumentEntity) -> Unit,
@@ -257,61 +252,6 @@ fun VaultHomeScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                    }
-                }
-            }
-        }
-
-        // Optional In-App GitHub Update Available Banner (downloads & installs directly from Ronak-Patra/D-Locker)
-        if (availableUpdate != null) {
-            item {
-                GlassCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    borderColor = SemanticColors.ExpiringAmber,
-                    onClick = {
-                        if (updateDownloadProgress == null) onDownloadUpdateClick()
-                    }
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.SystemUpdate,
-                            contentDescription = null,
-                            tint = SemanticColors.ExpiringAmber
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (updateDownloadProgress != null) {
-                                    "Downloading v${availableUpdate.versionName} ($updateDownloadProgress%)..."
-                                } else {
-                                    "Update Available: v${availableUpdate.versionName}"
-                                },
-                                color = colors.textPrimary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp
-                            )
-                            Text(
-                                text = availableUpdate.changelog.ifBlank { "Tap to download & install from GitHub" },
-                                color = colors.textSecondary,
-                                fontSize = 11.sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (updateDownloadProgress == null) {
-                            StatusPill(label = "Install", color = SemanticColors.ExpiringAmber)
-                        } else {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = SemanticColors.ExpiringAmber
-                            )
-                        }
                     }
                 }
             }

@@ -9,13 +9,10 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.dlocker.app.data.model.AppThemeId
-import com.dlocker.app.data.model.AppUpdateManifest
 import com.dlocker.app.data.model.AutoLockDuration
 import com.dlocker.app.data.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 
 private val Context.dlockerDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "dlocker_preferences"
@@ -43,9 +40,6 @@ data class UserPreferences(
     val showHomeOfflineTile: Boolean = true,
     val showHomeFavorites: Boolean = true,
     val showHomeRecentDocs: Boolean = true,
-    val autoUpdateDailyEnabled: Boolean = true,
-    val lastUpdateCheckMillis: Long = 0L,
-    val availableUpdate: AppUpdateManifest? = null,
     val vaultSetupComplete: Boolean = false,
     val wrappedMasterKey: String? = null,
     val passphraseSaltBase64: String? = null,
@@ -53,8 +47,6 @@ data class UserPreferences(
 )
 
 class UserPreferencesRepository(private val context: Context) {
-
-    private val json = Json { ignoreUnknownKeys = true }
 
     private object Keys {
         val THEME_ID = stringPreferencesKey("theme_id")
@@ -78,9 +70,6 @@ class UserPreferencesRepository(private val context: Context) {
         val SHOW_HOME_OFFLINE_TILE = booleanPreferencesKey("show_home_offline_tile")
         val SHOW_HOME_FAVORITES = booleanPreferencesKey("show_home_favorites")
         val SHOW_HOME_RECENT_DOCS = booleanPreferencesKey("show_home_recent_docs")
-        val AUTO_UPDATE_DAILY = booleanPreferencesKey("auto_update_daily")
-        val LAST_UPDATE_CHECK = longPreferencesKey("last_update_check")
-        val AVAILABLE_UPDATE_JSON = stringPreferencesKey("available_update_json")
         val VAULT_SETUP_COMPLETE = booleanPreferencesKey("vault_setup_complete")
         val WRAPPED_MASTER_KEY = stringPreferencesKey("wrapped_master_key")
         val PASSPHRASE_SALT = stringPreferencesKey("passphrase_salt")
@@ -88,9 +77,6 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.dlockerDataStore.data.map { p ->
-        val updateObj = p[Keys.AVAILABLE_UPDATE_JSON]?.let { raw ->
-            runCatching { json.decodeFromString<AppUpdateManifest>(raw) }.getOrNull()
-        }
         UserPreferences(
             themeId = p[Keys.THEME_ID]?.let { runCatching { AppThemeId.valueOf(it) }.getOrNull() }
                 ?: AppThemeId.CYBER_VAULT_BLUE,
@@ -117,9 +103,6 @@ class UserPreferencesRepository(private val context: Context) {
             showHomeOfflineTile = p[Keys.SHOW_HOME_OFFLINE_TILE] ?: true,
             showHomeFavorites = p[Keys.SHOW_HOME_FAVORITES] ?: true,
             showHomeRecentDocs = p[Keys.SHOW_HOME_RECENT_DOCS] ?: true,
-            autoUpdateDailyEnabled = p[Keys.AUTO_UPDATE_DAILY] ?: true,
-            lastUpdateCheckMillis = p[Keys.LAST_UPDATE_CHECK] ?: 0L,
-            availableUpdate = updateObj,
             vaultSetupComplete = p[Keys.VAULT_SETUP_COMPLETE] ?: false,
             wrappedMasterKey = p[Keys.WRAPPED_MASTER_KEY],
             passphraseSaltBase64 = p[Keys.PASSPHRASE_SALT],
@@ -211,21 +194,6 @@ class UserPreferencesRepository(private val context: Context) {
             showOfflineTile?.let { v -> it[Keys.SHOW_HOME_OFFLINE_TILE] = v }
             showFavorites?.let { v -> it[Keys.SHOW_HOME_FAVORITES] = v }
             showRecentDocs?.let { v -> it[Keys.SHOW_HOME_RECENT_DOCS] = v }
-        }
-    }
-
-    suspend fun setAutoUpdateDailyEnabled(enabled: Boolean) {
-        context.dlockerDataStore.edit { it[Keys.AUTO_UPDATE_DAILY] = enabled }
-    }
-
-    suspend fun recordUpdateCheck(timestampMillis: Long, update: AppUpdateManifest?) {
-        context.dlockerDataStore.edit {
-            it[Keys.LAST_UPDATE_CHECK] = timestampMillis
-            if (update == null) {
-                it.remove(Keys.AVAILABLE_UPDATE_JSON)
-            } else {
-                it[Keys.AVAILABLE_UPDATE_JSON] = json.encodeToString(update)
-            }
         }
     }
 

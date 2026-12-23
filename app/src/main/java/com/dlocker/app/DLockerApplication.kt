@@ -15,10 +15,9 @@ import com.dlocker.app.sync.DriveSyncWorker
 import com.dlocker.app.sync.GoogleAuthManager
 import com.dlocker.app.sync.GoogleDriveApiClient
 import com.dlocker.app.sync.OneSidedSyncEngine
-import com.dlocker.app.updater.DailyUpdateWorker
 import com.dlocker.app.updater.ExpiryAlertWorker
-import com.dlocker.app.updater.GitHubUpdateChecker
 import com.dlocker.app.viewer.DocumentExportManager
+import androidx.work.WorkManager
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,10 +50,6 @@ class AppContainer(application: Application) {
         cryptoEngine = cryptoEngine,
         ocrEngine = ocrEngine
     )
-    val githubUpdateChecker: GitHubUpdateChecker = GitHubUpdateChecker(
-        context = application,
-        prefsRepo = preferencesRepository
-    )
 }
 
 class DLockerApplication : Application() {
@@ -73,9 +68,9 @@ class DLockerApplication : Application() {
         appScope.launch {
             DLockerDatabase.seedStarterCategoriesIfEmpty(container.database)
             val prefs = container.preferencesRepository.preferencesFlow.first()
-            if (prefs.autoUpdateDailyEnabled) {
-                DailyUpdateWorker.scheduleDailyMidnightCheck(applicationContext)
-            }
+            // Cancel any legacy scheduled update worker from earlier versions
+            WorkManager.getInstance(applicationContext)
+                .cancelUniqueWork("dlocker_daily_midnight_github_update")
             ExpiryAlertWorker.schedule(applicationContext)
             if (!prefs.syncPaused && !prefs.driveAccountEmail.isNullOrBlank()) {
                 DriveSyncWorker.schedule(applicationContext, prefs.wifiOnlySync)
@@ -88,13 +83,6 @@ class DLockerApplication : Application() {
             val nm = getSystemService(NotificationManager::class.java) ?: return
             nm.createNotificationChannel(
                 NotificationChannel(
-                    CHANNEL_UPDATES,
-                    "App Updates",
-                    NotificationManager.IMPORTANCE_DEFAULT
-                ).apply { description = "Daily 12:00 AM GitHub update notifications for D Locker" }
-            )
-            nm.createNotificationChannel(
-                NotificationChannel(
                     CHANNEL_EXPIRY,
                     "Document Expiry Alerts",
                     NotificationManager.IMPORTANCE_HIGH
@@ -105,13 +93,12 @@ class DLockerApplication : Application() {
                     CHANNEL_SYNC,
                     "Vault Sync",
                     NotificationManager.IMPORTANCE_LOW
-                ).apply { description = "Google Drive one-sided encrypted sync status" }
+                ).apply { description = "Google Drive one-sided sync status" }
             )
         }
     }
 
     companion object {
-        const val CHANNEL_UPDATES = "dlocker_updates"
         const val CHANNEL_EXPIRY = "dlocker_expiry"
         const val CHANNEL_SYNC = "dlocker_sync"
     }

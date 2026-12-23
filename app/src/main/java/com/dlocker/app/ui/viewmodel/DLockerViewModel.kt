@@ -28,8 +28,6 @@ import com.dlocker.app.data.model.ThemeMode
 import com.dlocker.app.data.prefs.UserPreferences
 import com.dlocker.app.security.BiometricLockManager
 import com.dlocker.app.sync.DriveSyncWorker
-import com.dlocker.app.updater.DailyUpdateWorker
-import com.dlocker.app.updater.UpdateCheckOutcome
 import com.dlocker.app.viewer.ShareExportOptions
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -127,13 +125,6 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
 
     private val _isSigningInGoogle = MutableStateFlow(false)
     val isSigningInGoogle: StateFlow<Boolean> = _isSigningInGoogle.asStateFlow()
-
-    private val _isCheckingUpdate = MutableStateFlow(false)
-    val isCheckingUpdate: StateFlow<Boolean> = _isCheckingUpdate.asStateFlow()
-
-    // Live APK download progress (null when idle, 0..100 while downloading from Ronak-Patra/D-Locker)
-    private val _updateDownloadProgress = MutableStateFlow<Int?>(null)
-    val updateDownloadProgress: StateFlow<Int?> = _updateDownloadProgress.asStateFlow()
 
     // Live progress for batch OCRia-nano scanning of already-uploaded documents
     private val _batchScanStatus = MutableStateFlow<String?>(null)
@@ -829,68 +820,5 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
         prefsRepo.setSyncPaused(paused)
         if (paused) DriveSyncWorker.cancel(getApplication())
         else DriveSyncWorker.schedule(getApplication(), preferences.value.wifiOnlySync)
-    }
-
-    fun setDailyAutoUpdateEnabled(enabled: Boolean) = viewModelScope.launch {
-        prefsRepo.setAutoUpdateDailyEnabled(enabled)
-        if (enabled) {
-            DailyUpdateWorker.scheduleDailyMidnightCheck(getApplication())
-            showMessage("Daily 12:00 AM GitHub update check enabled")
-        } else {
-            DailyUpdateWorker.cancelDailyCheck(getApplication())
-            showMessage("Daily 12:00 AM GitHub update check disabled")
-        }
-    }
-
-    fun checkForUpdatesNow() {
-        viewModelScope.launch {
-            _isCheckingUpdate.value = true
-            try {
-                when (val result = container.githubUpdateChecker.checkForUpdates(notifyIfAvailable = true)) {
-                    is UpdateCheckOutcome.UpdateAvailable ->
-                        showMessage("Update available: v${result.manifest.versionName}")
-                    is UpdateCheckOutcome.UpToDate ->
-                        showMessage("D Locker v${result.currentVersionName} is up to date")
-                    is UpdateCheckOutcome.Error ->
-                        showMessage("Update check: ${result.message}")
-                }
-            } finally {
-                _isCheckingUpdate.value = false
-            }
-        }
-    }
-
-    fun downloadAndInstallAvailableUpdate(
-        onLaunchIntent: (Intent) -> Unit
-    ) {
-        val manifest = preferences.value.availableUpdate ?: return
-        if (manifest.apkUrl.isBlank()) {
-            showMessage("No APK download link provided in version.json")
-            return
-        }
-        val checker = container.githubUpdateChecker
-        if (!checker.canRequestPackageInstalls()) {
-            showMessage("Allow 'Install unknown apps' for D Locker, then tap Download & Install again.")
-            onLaunchIntent(checker.buildUnknownSourcesSettingsIntent())
-            return
-        }
-        viewModelScope.launch {
-            if (_updateDownloadProgress.value != null) return@launch
-            _updateDownloadProgress.value = 0
-            try {
-                val apkFile = checker.downloadUpdateApk(
-                    apkUrl = manifest.apkUrl,
-                    versionName = manifest.versionName
-                ) { pct ->
-                    _updateDownloadProgress.value = pct
-                }
-                showMessage("Downloaded D Locker v${manifest.versionName} — opening installer...")
-                onLaunchIntent(checker.buildInstallApkIntent(apkFile))
-            } catch (e: Exception) {
-                showMessage("Update download failed: ${e.message}")
-            } finally {
-                _updateDownloadProgress.value = null
-            }
-        }
     }
 }

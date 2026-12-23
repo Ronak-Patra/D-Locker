@@ -23,25 +23,13 @@ android {
         applicationId = "com.dlocker.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.5.1"
+        versionCode = 3
+        versionName = "1.5.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true
         }
-
-        // GitHub manifest endpoint for 12:00 AM daily auto-update checker & manual updates
-        buildConfigField(
-            "String",
-            "UPDATE_MANIFEST_URL",
-            "\"https://raw.githubusercontent.com/Ronak-Patra/D-Locker/main/version.json\""
-        )
-        buildConfigField(
-            "String",
-            "GITHUB_REPO_URL",
-            "\"https://github.com/Ronak-Patra/D-Locker\""
-        )
     }
 
     signingConfigs {

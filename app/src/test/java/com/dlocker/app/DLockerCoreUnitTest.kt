@@ -8,7 +8,6 @@ import com.dlocker.app.security.DlocCryptoEngine
 import com.dlocker.app.security.EncryptionPolicy
 import com.dlocker.app.sync.DriveFileMetadata
 import com.dlocker.app.sync.GoogleDriveApiClient
-import com.dlocker.app.updater.DailyUpdateWorker
 import com.dlocker.app.viewer.InAppDocumentRouter
 import com.dlocker.app.viewer.InAppViewerKind
 import com.dlocker.app.viewer.OfficeDocumentParser
@@ -20,8 +19,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
-import java.util.Calendar
-import java.util.concurrent.TimeUnit
 
 class DLockerCoreUnitTest {
 
@@ -101,17 +98,6 @@ class DLockerCoreUnitTest {
         assertEquals(3, wb.sheets[0].rows.size)
         assertEquals("Insurance, Bike 1", wb.sheets[0].rows[1][1])
         assertEquals("2450", wb.sheets[0].rows[1][2])
-    }
-
-    @Test
-    fun dailyUpdateWorker_computesDelayAlignedToMidnight() {
-        val cal = Calendar.getInstance().apply {
-            set(2026, Calendar.DECEMBER, 21, 21, 30, 0)
-            set(Calendar.MILLISECOND, 0)
-        }
-        val delayMs = DailyUpdateWorker.computeDelayUntilNextMidnightMs(cal.timeInMillis)
-        val expectedMs = TimeUnit.HOURS.toMillis(2) + TimeUnit.MINUTES.toMillis(30)
-        assertEquals(expectedMs, delayMs)
     }
 
     @Test

@@ -38,7 +38,6 @@ import androidx.compose.material.icons.rounded.Pin
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Sync
-import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -82,9 +81,6 @@ import com.dlocker.app.ui.theme.MonoTextStyle
 import com.dlocker.app.ui.theme.NordicForestPalette
 import com.dlocker.app.ui.theme.SemanticColors
 import com.dlocker.app.ui.theme.SunsetAmberPalette
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 @Composable
 fun SettingsScreen(
@@ -92,8 +88,6 @@ fun SettingsScreen(
     keyFingerprint: String,
     runtimeOAuthInfo: Pair<String, String>,
     biometricStatus: BiometricStatus,
-    isCheckingUpdate: Boolean,
-    updateDownloadProgress: Int?,
     isSigningInGoogle: Boolean,
     isOcriaBundled: Boolean,
     batchScanStatus: String?,
@@ -119,9 +113,6 @@ fun SettingsScreen(
     onOpenBatchOcriaScan: () -> Unit,
     onGoogleSignInAndSync: () -> Unit,
     onGoogleSignOut: () -> Unit,
-    onToggleDailyAutoUpdate: (Boolean) -> Unit,
-    onCheckUpdatesNow: () -> Unit,
-    onDownloadAndInstallUpdate: () -> Unit,
     onOpenTrashBin: () -> Unit,
     onShowMessage: (String) -> Unit
 ) {
@@ -600,80 +591,23 @@ fun SettingsScreen(
             }
         }
 
-        // 5. Automated GitHub App Update Checker (Daily 12:00 AM + Manual Check Now)
+        // App Version Info
         item {
-            SectionTitle("App Updates (GitHub Auto-Checker)")
+            SectionTitle("About D Locker")
             GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ToggleSettingRow(
-                        title = "Check for Updates Daily at 12:00 AM",
-                        subtitle = "WorkManager periodic check against GitHub version.json",
-                        checked = prefs.autoUpdateDailyEnabled,
-                        onCheckedChange = onToggleDailyAutoUpdate
-                    )
-
-                    val lastCheckedLabel = if (prefs.lastUpdateCheckMillis == 0L) {
-                        "Never checked"
-                    } else {
-                        SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.US)
-                            .format(Date(prefs.lastUpdateCheckMillis))
-                    }
-
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "Current Version: v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})",
+                        text = "D Locker v${BuildConfig.VERSION_NAME}",
                         style = MonoTextStyle,
                         color = colors.textPrimary,
-                        fontSize = 12.sp
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "Source: github.com/Ronak-Patra/D-Locker",
-                        style = MonoTextStyle,
-                        color = colors.accent,
-                        fontSize = 11.sp
-                    )
-                    Text(
-                        text = "Last Checked: $lastCheckedLabel",
-                        style = MonoTextStyle,
+                        text = "Your Personal Document Vault",
                         color = colors.textSecondary,
                         fontSize = 11.sp
                     )
-
-                    prefs.availableUpdate?.let { update ->
-                        Button(
-                            onClick = onDownloadAndInstallUpdate,
-                            enabled = updateDownloadProgress == null,
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = SemanticColors.ExpiringAmber,
-                                contentColor = Color(0xFF1A1108)
-                            )
-                        ) {
-                            Icon(Icons.Rounded.SystemUpdate, null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = if (updateDownloadProgress != null) {
-                                    "Downloading v${update.versionName} ($updateDownloadProgress%)..."
-                                } else {
-                                    "Download & Install v${update.versionName}"
-                                },
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-
-                    Button(
-                        onClick = onCheckUpdatesNow,
-                        enabled = !isCheckingUpdate && updateDownloadProgress == null,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.syncButtonBg,
-                            contentColor = colors.syncButtonText
-                        )
-                    ) {
-                        Icon(Icons.Rounded.SystemUpdate, null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (isCheckingUpdate) "Checking GitHub..." else "Check for Updates Now")
-                    }
                 }
             }
         }
