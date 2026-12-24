@@ -119,21 +119,171 @@ class VaultRepository(
     }
 
     suspend fun deleteFolder(folderId: Long) {
-        folderDao.softDelete(folderId)
-        // Soft-delete any direct child subfolders as well so nothing leaks orphaned
-        val allActive = folderDao.observeAllActiveFolders().first()
-        allActive.filter { it.parentId == folderId }.forEach { child ->
-            folderDao.softDelete(child.id)
+        val allFolders = folderDao.getAllFoldersOnce()
+        val targetTree = collectFolderSubtree(folderId, allFolders)
+        if (targetTree.isEmpty()) return
+
+        val now = System.currentTimeMillis()
+        targetTree.forEach { f ->
+            folderDao.softDelete(f.id, now)
+            // Soft-delete all documents inside this folder too
+            val docs = documentDao.getByFolderOnce(f.id)
+            docs.forEach { doc ->
+                documentDao.softDelete(doc.id, now)
+                // If parent folder doesn't have a Drive ID yet, trash each synced document individually
+                if (f.driveFolderId.isNullOrBlank() && !doc.driveFileId.isNullOrBlank()) {
+                    syncQueueDao.enqueue(
+                        SyncQueueEntity(
+                            entityType = "DOCUMENT",
+                            entityId = doc.id,
+                            operation = "TRASH_DRIVE",
+                            stagingUri = doc.driveFileId
+                        )
+                    )
+                }
+            }
+        }
+
+        // Enqueue Drive trash for the root deleted folder (trashes the folder & its entire Drive contents),
+        // or for any descendant folders that have Drive IDs if the root was never synced yet
+        val rootFolder = targetTree.first()
+        if (!rootFolder.driveFolderId.isNullOrBlank()) {
+            syncQueueDao.enqueue(
+                SyncQueueEntity(
+                    entityType = "FOLDER",
+                    entityId = rootFolder.id,
+                    operation = "TRASH_DRIVE",
+                    stagingUri = rootFolder.driveFolderId
+                )
+            )
+        } else {
+            targetTree.drop(1).filter { !it.driveFolderId.isNullOrBlank() }.forEach { sub ->
+                syncQueueDao.enqueue(
+                    SyncQueueEntity(
+                        entityType = "FOLDER",
+                        entityId = sub.id,
+                        operation = "TRASH_DRIVE",
+                        stagingUri = sub.driveFolderId
+                    )
+                )
+            }
         }
     }
 
     suspend fun restoreFolder(folderId: Long) {
-        folderDao.restore(folderId)
+        val allFolders = folderDao.getAllFoldersOnce()
+        val targetTree = collectFolderSubtree(folderId, allFolders)
+        if (targetTree.isEmpty()) return
+
+        targetTree.forEach { f ->
+            folderDao.restore(f.id)
+            val docs = documentDao.getAllByFolderIncludingDeleted(f.id)
+            docs.filter { it.isDeleted }.forEach { doc ->
+                documentDao.restore(doc.id)
+                if (f.driveFolderId.isNullOrBlank() && !doc.driveFileId.isNullOrBlank()) {
+                    syncQueueDao.enqueue(
+                        SyncQueueEntity(
+                            entityType = "DOCUMENT",
+                            entityId = doc.id,
+                            operation = "RESTORE_DRIVE",
+                            stagingUri = doc.driveFileId
+                        )
+                    )
+                }
+            }
+        }
+
+        val rootFolder = targetTree.first()
+        if (!rootFolder.driveFolderId.isNullOrBlank()) {
+            syncQueueDao.enqueue(
+                SyncQueueEntity(
+                    entityType = "FOLDER",
+                    entityId = rootFolder.id,
+                    operation = "RESTORE_DRIVE",
+                    stagingUri = rootFolder.driveFolderId
+                )
+            )
+        } else {
+            targetTree.drop(1).filter { !it.driveFolderId.isNullOrBlank() }.forEach { sub ->
+                syncQueueDao.enqueue(
+                    SyncQueueEntity(
+                        entityType = "FOLDER",
+                        entityId = sub.id,
+                        operation = "RESTORE_DRIVE",
+                        stagingUri = sub.driveFolderId
+                    )
+                )
+            }
+        }
     }
 
     suspend fun permanentlyDeleteFolder(folder: FolderEntity) {
-        tagDao.findByFolderId(folder.id)?.let { tagDao.deleteTag(it) }
-        folderDao.deletePermanent(folder)
+        val allFolders = folderDao.getAllFoldersOnce()
+        val targetTree = collectFolderSubtree(folder.id, allFolders).ifEmpty { listOf(folder) }
+
+        // Enqueue permanent Drive deletion BEFORE deleting local Room rows
+        val rootFolder = targetTree.first()
+        if (!rootFolder.driveFolderId.isNullOrBlank()) {
+            syncQueueDao.enqueue(
+                SyncQueueEntity(
+                    entityType = "FOLDER",
+                    entityId = rootFolder.id,
+                    operation = "DELETE_DRIVE_PERMANENT",
+                    stagingUri = rootFolder.driveFolderId
+                )
+            )
+        } else {
+            targetTree.drop(1).filter { !it.driveFolderId.isNullOrBlank() }.forEach { sub ->
+                syncQueueDao.enqueue(
+                    SyncQueueEntity(
+                        entityType = "FOLDER",
+                        entityId = sub.id,
+                        operation = "DELETE_DRIVE_PERMANENT",
+                        stagingUri = sub.driveFolderId
+                    )
+                )
+            }
+        }
+
+        // Delete local files + DB rows from leaves up to root
+        targetTree.asReversed().forEach { f ->
+            val docs = documentDao.getAllByFolderIncludingDeleted(f.id)
+            docs.forEach { doc ->
+                if (rootFolder.driveFolderId.isNullOrBlank() && f.driveFolderId.isNullOrBlank() && !doc.driveFileId.isNullOrBlank()) {
+                    syncQueueDao.enqueue(
+                        SyncQueueEntity(
+                            entityType = "DOCUMENT",
+                            entityId = doc.id,
+                            operation = "DELETE_DRIVE_PERMANENT",
+                            stagingUri = doc.driveFileId
+                        )
+                    )
+                }
+                safStorage.deleteLocalFile(doc.localSafUri)
+                documentDao.deletePermanent(doc)
+            }
+            tagDao.findByFolderId(f.id)?.let { tagDao.deleteTag(it) }
+            folderDao.deletePermanent(f)
+        }
+    }
+
+    private fun collectFolderSubtree(rootId: Long, allFolders: List<FolderEntity>): List<FolderEntity> {
+        val byId = allFolders.associateBy { it.id }
+        val root = byId[rootId] ?: return emptyList()
+        val result = mutableListOf(root)
+        val queue = ArrayDeque<Long>()
+        queue.add(rootId)
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            val children = allFolders.filter { it.parentId == current }
+            for (child in children) {
+                if (result.none { it.id == child.id }) {
+                    result.add(child)
+                    queue.add(child.id)
+                }
+            }
+        }
+        return result
     }
 
     /**
@@ -196,7 +346,7 @@ class VaultRepository(
 
     suspend fun deleteTagAndFolder(tagId: Long) {
         val tag = tagDao.findById(tagId) ?: return
-        tag.folderId?.let { folderDao.softDelete(it) }
+        tag.folderId?.let { deleteFolder(it) }
         tagDao.deleteTag(tag)
     }
 
@@ -842,9 +992,47 @@ class VaultRepository(
         tagDao.attachTag(DocumentTagCrossRef(docId, tagId))
     }
 
-    suspend fun softDeleteDocument(docId: Long) = documentDao.softDelete(docId)
-    suspend fun restoreDocument(docId: Long) = documentDao.restore(docId)
+    suspend fun softDeleteDocument(docId: Long) {
+        val doc = documentDao.getById(docId)
+        documentDao.softDelete(docId)
+        if (doc != null && !doc.driveFileId.isNullOrBlank()) {
+            syncQueueDao.enqueue(
+                SyncQueueEntity(
+                    entityType = "DOCUMENT",
+                    entityId = doc.id,
+                    operation = "TRASH_DRIVE",
+                    stagingUri = doc.driveFileId
+                )
+            )
+        }
+    }
+
+    suspend fun restoreDocument(docId: Long) {
+        val doc = documentDao.getById(docId)
+        documentDao.restore(docId)
+        if (doc != null && !doc.driveFileId.isNullOrBlank()) {
+            syncQueueDao.enqueue(
+                SyncQueueEntity(
+                    entityType = "DOCUMENT",
+                    entityId = doc.id,
+                    operation = "RESTORE_DRIVE",
+                    stagingUri = doc.driveFileId
+                )
+            )
+        }
+    }
+
     suspend fun permanentlyDeleteDocument(doc: DocumentEntity) {
+        if (!doc.driveFileId.isNullOrBlank()) {
+            syncQueueDao.enqueue(
+                SyncQueueEntity(
+                    entityType = "DOCUMENT",
+                    entityId = doc.id,
+                    operation = "DELETE_DRIVE_PERMANENT",
+                    stagingUri = doc.driveFileId
+                )
+            )
+        }
         safStorage.deleteLocalFile(doc.localSafUri)
         documentDao.deletePermanent(doc)
     }

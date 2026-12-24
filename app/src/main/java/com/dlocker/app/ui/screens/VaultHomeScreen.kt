@@ -1,6 +1,5 @@
 package com.dlocker.app.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,6 +12,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -53,12 +54,14 @@ import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,8 +79,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.dlocker.app.data.db.DocumentEntity
 import com.dlocker.app.data.db.FolderWithCount
 import com.dlocker.app.data.db.TagWithCount
@@ -821,17 +822,22 @@ private fun HorizontalBentoCard(
     var menuExpanded by remember { mutableStateOf(false) }
 
     GlassCard(
-        modifier = modifier.height(74.dp),
+        modifier = modifier.heightIn(min = 76.dp),
         cornerRadius = 16.dp,
         backgroundColor = backgroundColor,
         borderColor = accentColor.copy(alpha = if (isAddCard) 0.55f else 0.42f),
         onClick = onClick
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(start = 12.dp, end = if (onEdit != null || onDelete != null) 26.dp else 12.dp),
+                    .fillMaxWidth()
+                    .padding(
+                        start = 12.dp,
+                        end = if (onEdit != null || onDelete != null) 28.dp else 12.dp,
+                        top = 14.dp,
+                        bottom = 14.dp
+                    ),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
@@ -1186,6 +1192,7 @@ fun RecentDocumentRow(
  * - Template pill selector row
  * - Luminous cyan-to-blue gradient "Create Folder" CTA button
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CreateFolderDialog(
     title: String,
@@ -1220,255 +1227,279 @@ fun CreateFolderDialog(
     )
     val colorChoices = listOf("#38E8FF", "#10B981", "#F59E0B", "#A855F7", "#EF4444", "#3B82F6")
 
-    Dialog(
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = colors.surface,
+        scrimColor = Color.Black.copy(alpha = 0.60f),
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(top = 12.dp, bottom = 4.dp)
+                    .width(42.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(colors.textSecondary.copy(alpha = 0.4f))
+            )
+        }
     ) {
-        Box(
+        Column(
             modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.55f))
-                .clickable(onClick = onDismiss),
-            contentAlignment = Alignment.BottomCenter
+                .fillMaxWidth()
+                .imePadding()
+                .navigationBarsPadding()
         ) {
-            Surface(
+            // Header
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(enabled = false, onClick = {}),
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                color = colors.surface,
-                border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.45f)),
-                shadowElevation = 24.dp
+                    .padding(start = 20.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 20.dp, vertical = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    // Drag indicator + Header
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterHorizontally)
-                            .width(40.dp)
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(colors.textSecondary.copy(alpha = 0.35f))
+                Text(
+                    text = title,
+                    color = colors.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 19.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close", tint = colors.textSecondary)
+                }
+            }
+
+            // Scrollable Form Content
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Folder Name
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Folder Name", color = colors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        placeholder = { Text("e.g. Bike 2 (MH-14-YY-5678)") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
                     )
+                }
+
+                // Storage Mode Segmented Control (Server Synced | Local-Only)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Storage Mode", color = colors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colors.surfaceElevated)
+                            .border(1.dp, colors.glassBorder.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        SegmentPill(
+                            label = "Server Synced",
+                            icon = Icons.Rounded.CloudQueue,
+                            selected = !isLocalOnly,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                isLocalOnly = false
+                                localEncrypt = true
+                            }
+                        )
+                        SegmentPill(
+                            label = "Local-Only",
+                            icon = Icons.Rounded.PhoneAndroid,
+                            selected = isLocalOnly,
+                            modifier = Modifier.weight(1f),
+                            onClick = { isLocalOnly = true }
+                        )
+                    }
+
+                    if (!isLocalOnly) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Keep Offline Available on Phone",
+                                color = colors.textSecondary,
+                                fontSize = 12.sp,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 10.dp)
+                            )
+                            DLockerSwitch(checked = pinOffline, onCheckedChange = { pinOffline = it })
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Private Local Protection",
+                                color = colors.textSecondary,
+                                fontSize = 12.sp,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 10.dp)
+                            )
+                            DLockerSwitch(checked = localEncrypt, onCheckedChange = { localEncrypt = it })
+                        }
+                    }
+                }
+
+                // Icon & Accent Color Picker matching Sheet 2 Phone 3
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Icon & Accent Color", color = colors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(
-                            text = title,
-                            color = colors.textPrimary,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 19.sp
-                        )
-                        IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Close", tint = colors.textSecondary)
-                        }
-                    }
-
-                    // Folder Name
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Folder Name", color = colors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                        OutlinedTextField(
-                            value = name,
-                            onValueChange = { name = it },
-                            placeholder = { Text("e.g. Bike 2 (MH-14-YY-5678)") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-
-                    // Storage Mode Segmented Control (Server Synced | Local-Only)
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Storage Mode", color = colors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(colors.surfaceElevated)
-                                .border(1.dp, colors.glassBorder.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
-                                .padding(4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            SegmentPill(
-                                label = "Server Synced",
-                                icon = Icons.Rounded.CloudQueue,
-                                selected = !isLocalOnly,
-                                modifier = Modifier.weight(1f),
-                                onClick = {
-                                    isLocalOnly = false
-                                    localEncrypt = true
-                                }
-                            )
-                            SegmentPill(
-                                label = "Local-Only",
-                                icon = Icons.Rounded.PhoneAndroid,
-                                selected = isLocalOnly,
-                                modifier = Modifier.weight(1f),
-                                onClick = { isLocalOnly = true }
-                            )
-                        }
-
-                        if (!isLocalOnly) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Keep Offline Available on Phone", color = colors.textSecondary, fontSize = 12.sp)
-                                DLockerSwitch(checked = pinOffline, onCheckedChange = { pinOffline = it })
-                            }
-                        } else {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("Private Local Protection", color = colors.textSecondary, fontSize = 12.sp)
-                                DLockerSwitch(checked = localEncrypt, onCheckedChange = { localEncrypt = it })
-                            }
-                        }
-                    }
-
-                    // Icon & Accent Color Picker matching Sheet 2 Phone 3
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Icon & Accent Color", color = colors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            iconChoices.forEach { key ->
-                                val selected = selectedIcon == key
-                                val activeColor = parseHexColor(selectedColorHex, colors.accent)
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(
-                                            if (selected) activeColor.copy(alpha = 0.2f) else colors.surfaceElevated
-                                        )
-                                        .border(
-                                            width = if (selected) 1.5.dp else 1.dp,
-                                            color = if (selected) activeColor else colors.glassBorder.copy(alpha = 0.35f),
-                                            shape = RoundedCornerShape(12.dp)
-                                        )
-                                        .clickable { selectedIcon = key },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = iconForFolderName(key),
-                                        contentDescription = key,
-                                        tint = if (selected) activeColor else colors.textSecondary,
-                                        modifier = Modifier.size(22.dp)
+                        iconChoices.forEach { key ->
+                            val selected = selectedIcon == key
+                            val activeColor = parseHexColor(selectedColorHex, colors.accent)
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (selected) activeColor.copy(alpha = 0.2f) else colors.surfaceElevated
                                     )
-                                }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            colorChoices.forEach { hex ->
-                                val swatch = parseHexColor(hex)
-                                val selected = selectedColorHex.equals(hex, ignoreCase = true)
-                                Box(
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .clip(CircleShape)
-                                        .background(swatch)
-                                        .border(
-                                            width = if (selected) 2.5.dp else 1.dp,
-                                            color = if (selected) Color.White else Color.Transparent,
-                                            shape = CircleShape
-                                        )
-                                        .clickable { selectedColorHex = hex },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (selected) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = "Selected",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Template Pill Selector Row
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Template", color = colors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(DocumentCategoryTemplate.entries) { tpl ->
-                                val selected = template == tpl
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(
-                                            if (selected) colors.accent.copy(alpha = 0.18f) else colors.surfaceElevated
-                                        )
-                                        .border(
-                                            1.dp,
-                                            if (selected) colors.accent else colors.glassBorder.copy(alpha = 0.35f),
-                                            RoundedCornerShape(999.dp)
-                                        )
-                                        .clickable {
-                                            template = tpl
-                                            selectedIcon = tpl.defaultIcon
-                                            selectedColorHex = tpl.defaultAccentHex
-                                        }
-                                        .padding(horizontal = 14.dp, vertical = 7.dp)
-                                ) {
-                                    Text(
-                                        text = tpl.displayName,
-                                        color = if (selected) colors.textPrimary else colors.textSecondary,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                    .border(
+                                        width = if (selected) 1.5.dp else 1.dp,
+                                        color = if (selected) activeColor else colors.glassBorder.copy(alpha = 0.35f),
+                                        shape = RoundedCornerShape(12.dp)
                                     )
-                                }
-                            }
-                        }
-                    }
-
-                    HorizontalDivider(color = colors.glassBorder.copy(alpha = 0.25f))
-
-                    // Luminous Hero CTA Button
-                    HeroGradientButton(
-                        text = "Create Folder",
-                        icon = Icons.Rounded.CreateNewFolder,
-                        enabled = name.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = {
-                            if (name.isNotBlank()) {
-                                val resolvedMode = when {
-                                    isLocalOnly -> StorageMode.LOCAL_ONLY
-                                    pinOffline -> StorageMode.OFFLINE_PINNED
-                                    else -> StorageMode.SERVER_ONLY
-                                }
-                                onConfirm(
-                                    name.trim(),
-                                    resolvedMode,
-                                    localEncrypt,
-                                    selectedIcon,
-                                    selectedColorHex,
-                                    template,
-                                    quickShow
+                                    .clickable { selectedIcon = key },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = iconForFolderName(key),
+                                    contentDescription = key,
+                                    tint = if (selected) activeColor else colors.textSecondary,
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
                         }
-                    )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        colorChoices.forEach { hex ->
+                            val swatch = parseHexColor(hex)
+                            val selected = selectedColorHex.equals(hex, ignoreCase = true)
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(swatch)
+                                    .border(
+                                        width = if (selected) 2.5.dp else 1.dp,
+                                        color = if (selected) Color.White else Color.Transparent,
+                                        shape = CircleShape
+                                    )
+                                    .clickable { selectedColorHex = hex },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "Selected",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
+
+                // Template Pill Selector Row
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Template", color = colors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(DocumentCategoryTemplate.entries) { tpl ->
+                            val selected = template == tpl
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(
+                                        if (selected) colors.accent.copy(alpha = 0.18f) else colors.surfaceElevated
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (selected) colors.accent else colors.glassBorder.copy(alpha = 0.35f),
+                                        RoundedCornerShape(999.dp)
+                                    )
+                                    .clickable {
+                                        template = tpl
+                                        selectedIcon = tpl.defaultIcon
+                                        selectedColorHex = tpl.defaultAccentHex
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = tpl.displayName,
+                                    color = if (selected) colors.textPrimary else colors.textSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(4.dp))
+            }
+
+            // Pinned Bottom Action Footer with generous safe margin above Android navigation bar
+            HorizontalDivider(color = colors.glassBorder.copy(alpha = 0.25f))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 28.dp)
+            ) {
+                HeroGradientButton(
+                    text = "Create Folder",
+                    icon = Icons.Rounded.CreateNewFolder,
+                    enabled = name.isNotBlank(),
+                    height = 50.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        if (name.isNotBlank()) {
+                            val resolvedMode = when {
+                                isLocalOnly -> StorageMode.LOCAL_ONLY
+                                pinOffline -> StorageMode.OFFLINE_PINNED
+                                else -> StorageMode.SERVER_ONLY
+                            }
+                            onConfirm(
+                                name.trim(),
+                                resolvedMode,
+                                localEncrypt,
+                                selectedIcon,
+                                selectedColorHex,
+                                template,
+                                quickShow
+                            )
+                        }
+                    }
+                )
             }
         }
     }

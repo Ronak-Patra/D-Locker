@@ -239,6 +239,62 @@ class GoogleDriveApiClient {
         httpClient.newCall(request).execute().use { it.isSuccessful }
     }
 
+    /**
+     * Moves a file or folder (including all nested contents) to Google Drive Trash so it
+     * immediately disappears from `My Drive / D-Locker/...` while remaining recoverable for 30 days.
+     * Treats HTTP 404 (already deleted) as success.
+     */
+    suspend fun trashFileOrFolder(
+        accessToken: String,
+        driveFileId: String
+    ): Boolean = setTrashedState(accessToken, driveFileId, trashed = true)
+
+    /**
+     * Restores a previously trashed file or folder from Google Drive Trash back into `D-Locker`.
+     */
+    suspend fun untrashFileOrFolder(
+        accessToken: String,
+        driveFileId: String
+    ): Boolean = setTrashedState(accessToken, driveFileId, trashed = false)
+
+    private suspend fun setTrashedState(
+        accessToken: String,
+        driveFileId: String,
+        trashed: Boolean
+    ): Boolean = withContext(Dispatchers.IO) {
+        val body = buildJsonObject { put("trashed", trashed) }
+            .toString()
+            .toRequestBody(JSON_MEDIA)
+        val request = Request.Builder()
+            .url("$DRIVE_BASE/files/$driveFileId")
+            .header("Authorization", "Bearer $accessToken")
+            .patch(body)
+            .build()
+        httpClient.newCall(request).execute().use { resp ->
+            if (resp.isSuccessful || (trashed && resp.code == 404)) true
+            else throw IOException("Drive setTrashed($trashed) failed: HTTP ${resp.code}")
+        }
+    }
+
+    /**
+     * Permanently deletes a file or folder (and all its contents) from Google Drive.
+     * Treats HTTP 404 (already deleted) as success.
+     */
+    suspend fun deleteFileOrFolderPermanently(
+        accessToken: String,
+        driveFileId: String
+    ): Boolean = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("$DRIVE_BASE/files/$driveFileId")
+            .header("Authorization", "Bearer $accessToken")
+            .delete()
+            .build()
+        httpClient.newCall(request).execute().use { resp ->
+            if (resp.isSuccessful || resp.code == 404) true
+            else throw IOException("Drive permanent delete failed: HTTP ${resp.code}")
+        }
+    }
+
     private suspend fun createRootFolder(
         accessToken: String,
         name: String

@@ -48,6 +48,9 @@ interface FolderDao {
     @Query("SELECT * FROM folders WHERE is_deleted = 0 ORDER BY name ASC")
     fun observeAllActiveFolders(): Flow<List<FolderEntity>>
 
+    @Query("SELECT * FROM folders")
+    suspend fun getAllFoldersOnce(): List<FolderEntity>
+
     @Query("SELECT * FROM folders WHERE id = :id LIMIT 1")
     fun observeFolder(id: Long): Flow<FolderEntity?>
 
@@ -177,6 +180,9 @@ interface DocumentDao {
 
     @Query("SELECT * FROM documents WHERE folder_id = :folderId AND is_deleted = 0")
     suspend fun getByFolderOnce(folderId: Long): List<DocumentEntity>
+
+    @Query("SELECT * FROM documents WHERE folder_id = :folderId")
+    suspend fun getAllByFolderIncludingDeleted(folderId: Long): List<DocumentEntity>
 
     @Query("SELECT * FROM documents WHERE is_deleted = 0 ORDER BY modified_at DESC")
     suspend fun getAllActiveOnce(): List<DocumentEntity>

@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
@@ -1541,6 +1542,7 @@ fun MoveDocumentDialog(
 @Composable
 fun CustomizeHomeDialog(
     prefs: UserPreferences,
+    tagsWithCounts: List<TagWithCount>,
     rootFolders: List<FolderWithCount>,
     onDismiss: () -> Unit,
     onUpdateLayout: (
@@ -1549,6 +1551,9 @@ fun CustomizeHomeDialog(
         showFavorites: Boolean?,
         showRecentDocs: Boolean?
     ) -> Unit,
+    onCreateNewTag: () -> Unit,
+    onEditTag: (TagWithCount) -> Unit,
+    onDeleteTag: (TagWithCount) -> Unit,
     onReorderFolder: (folderId: Long, moveUp: Boolean) -> Unit,
     onEditFolder: (FolderWithCount) -> Unit,
     onDeleteFolder: (Long) -> Unit,
@@ -1613,6 +1618,56 @@ fun CustomizeHomeDialog(
                     }
                     HomeToggleLine("Recent Documents List", prefs.showHomeRecentDocs) {
                         onUpdateLayout(null, null, null, it)
+                    }
+
+                    HorizontalDivider(color = colors.glassBorder.copy(alpha = 0.25f))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("TAG FOLDERS (${tagsWithCounts.size})", color = colors.accent, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp, letterSpacing = 0.8.sp)
+                        TextButton(onClick = {
+                            onDismiss()
+                            onCreateNewTag()
+                        }) {
+                            Icon(Icons.Rounded.Add, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("New Tag", fontSize = 12.sp)
+                        }
+                    }
+
+                    tagsWithCounts.forEach { tag ->
+                        val accent = parseHexColor(tag.colorHex, colors.accent)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(colors.surfaceElevated.copy(alpha = 0.72f))
+                                .border(1.dp, accent.copy(alpha = 0.3f), RoundedCornerShape(14.dp))
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(iconForFolderName(tag.iconName), null, tint = accent, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("#${tag.name}", color = colors.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${tag.documentCount} items", color = colors.textSecondary, fontSize = 10.sp)
+                            }
+                            IconButton(
+                                onClick = { onEditTag(tag) },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(Icons.Rounded.Edit, contentDescription = "Edit Tag", tint = colors.accent, modifier = Modifier.size(16.dp))
+                            }
+                            IconButton(
+                                onClick = { onDeleteTag(tag) },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete Tag", tint = SemanticColors.ConflictCoral, modifier = Modifier.size(16.dp))
+                            }
+                        }
                     }
 
                     HorizontalDivider(color = colors.glassBorder.copy(alpha = 0.25f))
@@ -1905,13 +1960,14 @@ fun CreateTagDialog(
 /**
  * Assign or remove Tags on any document so it automatically appears inside each selected Tag's folder.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ManageDocumentTagsDialog(
     document: DocumentEntity,
     allTags: List<TagWithCount>,
     initialTagIds: Set<Long>,
     onQuickCreateTag: (String) -> Unit,
+    onEditTag: ((TagWithCount) -> Unit)? = null,
+    onDeleteTag: ((TagWithCount) -> Unit)? = null,
     onDismiss: () -> Unit,
     onSave: (Set<Long>) -> Unit
 ) {
@@ -1993,28 +2049,79 @@ fun ManageDocumentTagsDialog(
                             fontSize = 12.sp
                         )
                     } else {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             allTags.forEach { tag ->
                                 val isSelected = tag.id in selectedIds
                                 val tint = parseHexColor(tag.colorHex, colors.accent)
-                                FilterChip(
-                                    selected = isSelected,
-                                    onClick = {
-                                        selectedIds = if (isSelected) selectedIds - tag.id else selectedIds + tag.id
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = iconForFolderName(tag.iconName),
-                                            contentDescription = null,
-                                            tint = tint,
-                                            modifier = Modifier.size(15.dp)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(
+                                            if (isSelected) tint.copy(alpha = 0.16f)
+                                            else colors.surfaceElevated.copy(alpha = 0.72f)
                                         )
-                                    },
-                                    label = { Text(tag.name, fontSize = 12.sp) }
-                                )
+                                        .border(
+                                            1.dp,
+                                            if (isSelected) tint.copy(alpha = 0.7f) else colors.glassBorder.copy(alpha = 0.3f),
+                                            RoundedCornerShape(12.dp)
+                                        )
+                                        .clickable {
+                                            selectedIds = if (isSelected) selectedIds - tag.id else selectedIds + tag.id
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = iconForFolderName(tag.iconName),
+                                        contentDescription = null,
+                                        tint = tint,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "#${tag.name}",
+                                            color = colors.textPrimary,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 13.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${tag.documentCount} items",
+                                            color = colors.textSecondary,
+                                            fontSize = 10.sp
+                                        )
+                                    }
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CheckCircle,
+                                            contentDescription = "Selected",
+                                            tint = tint,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    if (onEditTag != null) {
+                                        IconButton(
+                                            onClick = { onEditTag(tag) },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Edit, contentDescription = "Edit Tag", tint = colors.accent, modifier = Modifier.size(15.dp))
+                                        }
+                                    }
+                                    if (onDeleteTag != null) {
+                                        IconButton(
+                                            onClick = {
+                                                selectedIds = selectedIds - tag.id
+                                                onDeleteTag(tag)
+                                            },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete Tag", tint = SemanticColors.ConflictCoral, modifier = Modifier.size(15.dp))
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

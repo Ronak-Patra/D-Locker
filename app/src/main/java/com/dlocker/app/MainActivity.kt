@@ -888,13 +888,24 @@ private fun DLockerAppRoot(
         )
     }
 
-    // 4B. Manage Document Tags Dialog (makes document visible inside every selected Tag's individual folder!)
+    // 4B. Manage Document Tags Dialog (Add / Edit / Delete any Tag + assign to document!)
     managingTagsDoc?.let { doc ->
         ManageDocumentTagsDialog(
             document = doc,
             allTags = tagsWithCounts,
             initialTagIds = managingTagsInitialIds,
             onQuickCreateTag = { tagName -> viewModel.createTagWithFolder(tagName) },
+            onEditTag = { tag ->
+                editingFolderTarget = EditableFolderTarget(
+                    id = tag.folderId ?: -1L,
+                    name = tag.name,
+                    iconName = tag.iconName,
+                    accentColorHex = tag.colorHex,
+                    isTagFolder = true,
+                    tagId = tag.id
+                )
+            },
+            onDeleteTag = { tag -> deletingTagConfirm = tag },
             onDismiss = { managingTagsDoc = null },
             onSave = { selectedTagIds ->
                 viewModel.setDocumentTags(doc.id, selectedTagIds)
@@ -903,13 +914,26 @@ private fun DLockerAppRoot(
         )
     }
 
-    // 5. Customize Home Page Dialog (Sections + Reorder/Edit/Delete Folders)
+    // 5. Customize Home Page Dialog (Sections + Add/Edit/Delete Tags & Folders)
     if (showCustomizeHome) {
         CustomizeHomeDialog(
             prefs = prefs,
+            tagsWithCounts = tagsWithCounts,
             rootFolders = rootFolders,
             onDismiss = { showCustomizeHome = false },
             onUpdateLayout = viewModel::updateHomeLayout,
+            onCreateNewTag = { showCreateTagDialog = true },
+            onEditTag = { tag ->
+                editingFolderTarget = EditableFolderTarget(
+                    id = tag.folderId ?: -1L,
+                    name = tag.name,
+                    iconName = tag.iconName,
+                    accentColorHex = tag.colorHex,
+                    isTagFolder = true,
+                    tagId = tag.id
+                )
+            },
+            onDeleteTag = { tag -> deletingTagConfirm = tag },
             onReorderFolder = viewModel::reorderRootFolder,
             onEditFolder = { folder ->
                 editingFolderTarget = EditableFolderTarget(

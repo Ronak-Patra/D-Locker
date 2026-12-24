@@ -17,6 +17,7 @@ import java.io.ByteArrayInputStream
 
 data class SyncSummary(
     val uploadedCount: Int = 0,
+    val deletedCount: Int = 0,
     val pulledChangesCount: Int = 0,
     val conflictsDetected: Int = 0,
     val canonicalFolderId: String? = null,
@@ -56,9 +57,10 @@ class OneSidedSyncEngine(
         }
 
         var uploaded = 0
+        var deleted = 0
         var conflicts = 0
 
-        // 2. Drain Pending Sync Queue (UPLOAD, MOVE, RENAME_FOLDER)
+        // 2. Drain Pending Sync Queue (UPLOAD, MOVE, RENAME_FOLDER, TRASH_DRIVE, RESTORE_DRIVE, DELETE_DRIVE_PERMANENT)
         val pending = db.syncQueueDao().getAllPending()
         for (item in pending) {
             when {
@@ -186,6 +188,61 @@ class OneSidedSyncEngine(
                     }
                 }
 
+                item.operation == "TRASH_DRIVE" -> {
+                    val targetDriveId = item.stagingUri?.takeIf { it.isNotBlank() }
+                        ?: if (item.entityType == "FOLDER") {
+                            db.folderDao().getFolderById(item.entityId)?.driveFolderId
+                        } else {
+                            db.documentDao().getById(item.entityId)?.driveFileId
+                        }
+                    if (targetDriveId.isNullOrBlank()) {
+                        db.syncQueueDao().deleteById(item.queueId)
+                        continue
+                    }
+                    try {
+                        driveClient.trashFileOrFolder(accessToken, targetDriveId)
+                        db.syncQueueDao().deleteById(item.queueId)
+                        deleted++
+                    } catch (e: Exception) {
+                        db.syncQueueDao().update(item.copy(retryCount = item.retryCount + 1, lastError = e.message))
+                    }
+                }
+
+                item.operation == "RESTORE_DRIVE" -> {
+                    val targetDriveId = item.stagingUri?.takeIf { it.isNotBlank() }
+                        ?: if (item.entityType == "FOLDER") {
+                            db.folderDao().getFolderById(item.entityId)?.driveFolderId
+                        } else {
+                            db.documentDao().getById(item.entityId)?.driveFileId
+                        }
+                    if (targetDriveId.isNullOrBlank()) {
+                        db.syncQueueDao().deleteById(item.queueId)
+                        continue
+                    }
+                    try {
+                        driveClient.untrashFileOrFolder(accessToken, targetDriveId)
+                        db.syncQueueDao().deleteById(item.queueId)
+                        uploaded++
+                    } catch (e: Exception) {
+                        db.syncQueueDao().update(item.copy(retryCount = item.retryCount + 1, lastError = e.message))
+                    }
+                }
+
+                item.operation == "DELETE_DRIVE_PERMANENT" -> {
+                    val targetDriveId = item.stagingUri?.takeIf { it.isNotBlank() }
+                    if (targetDriveId.isNullOrBlank()) {
+                        db.syncQueueDao().deleteById(item.queueId)
+                        continue
+                    }
+                    try {
+                        driveClient.deleteFileOrFolderPermanently(accessToken, targetDriveId)
+                        db.syncQueueDao().deleteById(item.queueId)
+                        deleted++
+                    } catch (e: Exception) {
+                        db.syncQueueDao().update(item.copy(retryCount = item.retryCount + 1, lastError = e.message))
+                    }
+                }
+
                 else -> db.syncQueueDao().deleteById(item.queueId)
             }
         }
@@ -212,10 +269,16 @@ class OneSidedSyncEngine(
                     val fid = change.fileId ?: change.file?.id ?: continue
                     if (change.removed || change.file?.trashed == true) {
                         val existingDoc = db.documentDao().getByDriveFileId(fid)
-                        if (existingDoc != null) {
+                        if (existingDoc != null && !existingDoc.isDeleted) {
                             safStorage.deleteLocalFile(existingDoc.localSafUri)
                             db.documentDao().softDelete(existingDoc.id)
                             pulled++
+                        } else {
+                            val existingFolder = db.folderDao().getFolderByDriveId(fid)
+                            if (existingFolder != null && !existingFolder.isDeleted) {
+                                db.folderDao().softDelete(existingFolder.id)
+                                pulled++
+                            }
                         }
                     }
                 }
@@ -229,6 +292,7 @@ class OneSidedSyncEngine(
         prefsRepo.setLastSyncTime(System.currentTimeMillis())
         SyncSummary(
             uploadedCount = uploaded,
+            deletedCount = deleted,
             pulledChangesCount = pulled,
             conflictsDetected = conflicts,
             canonicalFolderId = canonicalRootId
@@ -289,6 +353,11 @@ class OneSidedSyncEngine(
                         db.folderDao().findChildFolderByName(child.name, localParentFolderId)
                     }
 
+                if (existingLocal != null && existingLocal.isDeleted) {
+                    // Folder is locally trashed; never resurrect it during pull
+                    continue
+                }
+
                 val localFolderId = if (existingLocal != null) {
                     if (existingLocal.driveFolderId != child.id || existingLocal.name != child.name) {
                         db.folderDao().update(
@@ -325,6 +394,11 @@ class OneSidedSyncEngine(
                 val existingDoc = db.documentDao().getByDriveFileId(child.id)
                 val cleanName = EncryptionPolicy.stripDlocSuffix(child.name)
                 val targetFolderId = localParentFolderId ?: fallbackFolderId ?: continue
+
+                if (existingDoc != null && existingDoc.isDeleted) {
+                    // Document is locally trashed; never resurrect it during pull
+                    continue
+                }
 
                 if (existingDoc == null) {
                     db.documentDao().insert(

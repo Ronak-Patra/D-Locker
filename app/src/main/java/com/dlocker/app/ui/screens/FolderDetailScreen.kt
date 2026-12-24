@@ -24,8 +24,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
@@ -33,6 +35,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -88,7 +91,13 @@ import com.dlocker.app.ui.components.StatusPill
 import com.dlocker.app.ui.components.iconForFolderName
 import com.dlocker.app.ui.components.parseHexColor
 import com.dlocker.app.ui.theme.LocalDLockerColors
+import com.dlocker.app.ui.theme.MonoTextStyle
 import com.dlocker.app.ui.theme.SemanticColors
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.BorderStroke
 import kotlinx.serialization.json.Json
 
 @Composable
@@ -166,6 +175,9 @@ fun FolderDetailScreen(
     var showOfflineOffConfirm by remember { mutableStateOf(false) }
     var showCreateSubfolder by remember { mutableStateOf(false) }
     var showEditMetaDialog by remember { mutableStateOf(false) }
+    var editingMetadataIndex by remember { mutableStateOf<Int?>(null) } // null = closed, -1 = add new, >=0 = edit existing
+    var editingContactIndex by remember { mutableStateOf<Int?>(null) } // null = closed, -1 = add new, >=0 = edit existing
+    var showEditNotesDialog by remember { mutableStateOf(false) }
     var folderMenuExpanded by remember { mutableStateOf(false) }
     var showDeleteCurrentConfirm by remember { mutableStateOf(false) }
     var deletingSubfolder by remember { mutableStateOf<FolderWithCount?>(null) }
@@ -406,7 +418,7 @@ fun FolderDetailScreen(
             }
         }
 
-        // 5. Folder Metadata Card matching Sheet 2 Phone 2 (Hairline Dividers + [Copy] Pills)
+        // 5. Folder Metadata Card (Full Add / Edit / Delete on EVERY individual field + 1-Tap Copy!)
         item {
             GlassCard(
                 modifier = Modifier.fillMaxWidth(),
@@ -425,34 +437,102 @@ fun FolderDetailScreen(
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp
                         )
-                        IconButton(onClick = { showEditMetaDialog = true }, modifier = Modifier.size(28.dp)) {
-                            Icon(
-                                imageVector = Icons.Rounded.Edit,
-                                contentDescription = "Edit Metadata",
-                                tint = colors.accent,
-                                modifier = Modifier.size(16.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "+ Add",
+                                color = colors.accent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { editingMetadataIndex = -1 }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
                             )
+                            IconButton(onClick = { showEditMetaDialog = true }, modifier = Modifier.size(28.dp)) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = "Manage All Metadata",
+                                    tint = colors.accent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
                     }
                     if (quickFields.isEmpty()) {
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Pin Registration No, Policy No, or Account IDs here for 1-tap copy.",
+                            text = "Tap + Add to pin Registration No, Policy No, or Account IDs for 1-tap copy.",
                             color = colors.textSecondary,
-                            fontSize = 12.sp
+                            fontSize = 12.sp,
+                            modifier = Modifier.clickable { editingMetadataIndex = -1 }
                         )
                     } else {
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(6.dp))
                         quickFields.forEachIndexed { idx, field ->
-                            QuickCopyMetadataRow(
-                                label = field.key,
-                                value = field.value,
-                                onCopy = {
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    cm.setPrimaryClip(ClipData.newPlainText(field.key, field.value))
-                                    onShowMessage("Copied ${field.key}")
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = field.key,
+                                        color = colors.textSecondary,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = field.value,
+                                        style = MonoTextStyle,
+                                        color = colors.textPrimary,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
-                            )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(colors.accent.copy(alpha = 0.12f))
+                                            .border(1.dp, colors.accent.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                                cm.setPrimaryClip(ClipData.newPlainText(field.key, field.value))
+                                                onShowMessage("Copied ${field.key}")
+                                            }
+                                            .padding(horizontal = 7.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy", tint = colors.accent, modifier = Modifier.size(12.dp))
+                                        Spacer(Modifier.width(3.dp))
+                                        Text("Copy", color = colors.accent, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    IconButton(
+                                        onClick = { editingMetadataIndex = idx },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Edit, contentDescription = "Edit ${field.key}", tint = colors.textSecondary, modifier = Modifier.size(15.dp))
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            val updated = quickFields.toMutableList().apply { removeAt(idx) }
+                                            onSaveMetadata(updated, contactsAndNotes)
+                                        },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete ${field.key}", tint = SemanticColors.ConflictCoral, modifier = Modifier.size(15.dp))
+                                    }
+                                }
+                            }
                             if (idx < quickFields.lastIndex) {
                                 HorizontalDivider(color = colors.glassBorder.copy(alpha = 0.22f))
                             }
@@ -630,7 +710,7 @@ fun FolderDetailScreen(
             }
         }
 
-        // 8. Linked Contacts Pill Strip & Quick Notes matching Sheet 2 Phone 2
+        // 8. Linked Contacts & Quick Notes (Full Add / Edit / Delete on EVERY Contact & Note!)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
@@ -639,54 +719,89 @@ fun FolderDetailScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Linked Contacts",
+                        text = "Linked Contacts (${contactsAndNotes.contacts.size})",
                         color = colors.textPrimary,
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp
                     )
                     Text(
-                        text = "Edit",
+                        text = "+ Add Contact",
                         color = colors.accent,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable { showEditMetaDialog = true }
+                            .clickable { editingContactIndex = -1 }
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
 
                 if (contactsAndNotes.contacts.isNotEmpty()) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(contactsAndNotes.contacts) { contact ->
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(colors.surfaceElevated.copy(alpha = 0.85f))
-                                    .border(1.dp, colors.glassBorder.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
-                                    .clickable {
-                                        context.startActivity(
-                                            Intent(Intent.ACTION_DIAL, Uri.parse("tel:${contact.phone}"))
-                                        )
-                                    }
-                                    .padding(horizontal = 14.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        contactsAndNotes.contacts.forEachIndexed { idx, contact ->
+                            GlassCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                cornerRadius = 14.dp,
+                                borderColor = colors.glassBorder.copy(alpha = 0.4f)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Call,
-                                    contentDescription = "Call",
-                                    tint = colors.accent,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(Modifier.width(7.dp))
-                                Text(
-                                    text = contact.name,
-                                    color = colors.textPrimary,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable {
+                                                context.startActivity(
+                                                    Intent(Intent.ACTION_DIAL, Uri.parse("tel:${contact.phone}"))
+                                                )
+                                            },
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Call,
+                                            contentDescription = "Call ${contact.name}",
+                                            tint = SemanticColors.ValidEmerald,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                        Column {
+                                            Text(
+                                                text = if (contact.role.isNotBlank() && contact.role != "Contact") {
+                                                    "${contact.name} (${contact.role})"
+                                                } else contact.name,
+                                                color = colors.textPrimary,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = contact.phone,
+                                                style = MonoTextStyle,
+                                                color = colors.accent,
+                                                fontSize = 12.sp
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = { editingContactIndex = idx },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Edit, contentDescription = "Edit Contact", tint = colors.textSecondary, modifier = Modifier.size(16.dp))
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            val updatedContacts = contactsAndNotes.contacts.toMutableList().apply { removeAt(idx) }
+                                            onSaveMetadata(quickFields, contactsAndNotes.copy(contacts = updatedContacts))
+                                        },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete Contact", tint = SemanticColors.ConflictCoral, modifier = Modifier.size(16.dp))
+                                    }
+                                }
                             }
                         }
                     }
@@ -694,10 +809,10 @@ fun FolderDetailScreen(
                     GlassCard(
                         modifier = Modifier.fillMaxWidth(),
                         cornerRadius = 14.dp,
-                        onClick = { showEditMetaDialog = true }
+                        onClick = { editingContactIndex = -1 }
                     ) {
                         Text(
-                            text = "Tap to add insurance agents, emergency contacts, or quick notes.",
+                            text = "Tap + Add Contact to save insurance agents, mechanics, or emergency numbers.",
                             color = colors.textSecondary,
                             fontSize = 12.sp,
                             modifier = Modifier.padding(14.dp)
@@ -705,14 +820,48 @@ fun FolderDetailScreen(
                     }
                 }
 
-                if (contactsAndNotes.notes.isNotBlank()) {
-                    GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 14.dp) {
-                        Text(
-                            text = contactsAndNotes.notes,
-                            color = colors.textSecondary,
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(12.dp)
-                        )
+                // Quick Notes Card (Add / Edit / Delete)
+                GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 14.dp) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { showEditNotesDialog = true }
+                        ) {
+                            Text(
+                                text = "Quick Notes",
+                                color = colors.textPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = contactsAndNotes.notes.ifBlank { "Tap to add renewal reminders or quick notes..." },
+                                color = colors.textSecondary,
+                                fontSize = 12.sp
+                            )
+                        }
+                        IconButton(
+                            onClick = { showEditNotesDialog = true },
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(Icons.Rounded.Edit, contentDescription = "Edit Notes", tint = colors.accent, modifier = Modifier.size(16.dp))
+                        }
+                        if (contactsAndNotes.notes.isNotBlank()) {
+                            IconButton(
+                                onClick = {
+                                    onSaveMetadata(quickFields, contactsAndNotes.copy(notes = ""))
+                                },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete Notes", tint = SemanticColors.ConflictCoral, modifier = Modifier.size(16.dp))
+                            }
+                        }
                     }
                 }
             }
@@ -759,6 +908,161 @@ fun FolderDetailScreen(
             onSave = { fields, cn ->
                 onSaveMetadata(fields, cn)
                 showEditMetaDialog = false
+            }
+        )
+    }
+
+    // Add / Edit Single Metadata Field Dialog
+    editingMetadataIndex?.let { idx ->
+        val existing = quickFields.getOrNull(idx)
+        var keyText by remember(idx) { mutableStateOf(existing?.key.orEmpty()) }
+        var valText by remember(idx) { mutableStateOf(existing?.value.orEmpty()) }
+        AlertDialog(
+            onDismissRequest = { editingMetadataIndex = null },
+            title = { Text(if (existing == null) "Add Metadata Field" else "Edit Metadata Field") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = keyText,
+                        onValueChange = { keyText = it },
+                        label = { Text("Label (e.g. Registration, Policy No)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = valText,
+                        onValueChange = { valText = it },
+                        label = { Text("Value") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = keyText.isNotBlank() && valText.isNotBlank(),
+                    onClick = {
+                        val updated = quickFields.toMutableList()
+                        val entry = QuickMetadataField(keyText.trim(), valText.trim())
+                        if (existing != null && idx in updated.indices) updated[idx] = entry
+                        else updated.add(entry)
+                        onSaveMetadata(updated, contactsAndNotes)
+                        editingMetadataIndex = null
+                    }
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                Row {
+                    if (existing != null) {
+                        TextButton(onClick = {
+                            val updated = quickFields.toMutableList().apply { removeAt(idx) }
+                            onSaveMetadata(updated, contactsAndNotes)
+                            editingMetadataIndex = null
+                        }) { Text("Delete", color = SemanticColors.ConflictCoral) }
+                    }
+                    TextButton(onClick = { editingMetadataIndex = null }) { Text("Cancel") }
+                }
+            }
+        )
+    }
+
+    // Add / Edit Single Linked Contact Dialog
+    editingContactIndex?.let { idx ->
+        val existing = contactsAndNotes.contacts.getOrNull(idx)
+        var nameText by remember(idx) { mutableStateOf(existing?.name.orEmpty()) }
+        var roleText by remember(idx) { mutableStateOf(existing?.role?.takeIf { it != "Contact" }.orEmpty()) }
+        var phoneText by remember(idx) { mutableStateOf(existing?.phone.orEmpty()) }
+        AlertDialog(
+            onDismissRequest = { editingContactIndex = null },
+            title = { Text(if (existing == null) "Add Linked Contact" else "Edit Linked Contact") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = nameText,
+                        onValueChange = { nameText = it },
+                        label = { Text("Contact Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = roleText,
+                        onValueChange = { roleText = it },
+                        label = { Text("Role (Optional, e.g. Insurance Agent)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = phoneText,
+                        onValueChange = { phoneText = it },
+                        label = { Text("Phone Number") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = nameText.isNotBlank() && phoneText.isNotBlank(),
+                    onClick = {
+                        val updated = contactsAndNotes.contacts.toMutableList()
+                        val entry = LinkedContact(
+                            name = nameText.trim(),
+                            role = roleText.trim().ifBlank { "Contact" },
+                            phone = phoneText.trim()
+                        )
+                        if (existing != null && idx in updated.indices) updated[idx] = entry
+                        else updated.add(entry)
+                        onSaveMetadata(quickFields, contactsAndNotes.copy(contacts = updated))
+                        editingContactIndex = null
+                    }
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                Row {
+                    if (existing != null) {
+                        TextButton(onClick = {
+                            val updated = contactsAndNotes.contacts.toMutableList().apply { removeAt(idx) }
+                            onSaveMetadata(quickFields, contactsAndNotes.copy(contacts = updated))
+                            editingContactIndex = null
+                        }) { Text("Delete", color = SemanticColors.ConflictCoral) }
+                    }
+                    TextButton(onClick = { editingContactIndex = null }) { Text("Cancel") }
+                }
+            }
+        )
+    }
+
+    // Add / Edit / Clear Quick Notes Dialog
+    if (showEditNotesDialog) {
+        var noteText by remember(contactsAndNotes.notes) { mutableStateOf(contactsAndNotes.notes) }
+        AlertDialog(
+            onDismissRequest = { showEditNotesDialog = false },
+            title = { Text("Quick Notes") },
+            text = {
+                OutlinedTextField(
+                    value = noteText,
+                    onValueChange = { noteText = it },
+                    label = { Text("Notes & Renewal Reminders") },
+                    maxLines = 5,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onSaveMetadata(quickFields, contactsAndNotes.copy(notes = noteText.trim()))
+                    showEditNotesDialog = false
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                Row {
+                    if (contactsAndNotes.notes.isNotBlank()) {
+                        TextButton(onClick = {
+                            onSaveMetadata(quickFields, contactsAndNotes.copy(notes = ""))
+                            showEditNotesDialog = false
+                        }) { Text("Delete", color = SemanticColors.ConflictCoral) }
+                    }
+                    TextButton(onClick = { showEditNotesDialog = false }) { Text("Cancel") }
+                }
             }
         )
     }
@@ -851,85 +1155,255 @@ private fun EditFolderMetadataDialog(
     onDismiss: () -> Unit,
     onSave: (List<QuickMetadataField>, ContactsAndNotes) -> Unit
 ) {
+    val colors = LocalDLockerColors.current
     var fieldKey by remember { mutableStateOf("") }
     var fieldValue by remember { mutableStateOf("") }
     var fields by remember { mutableStateOf(initialFields) }
     var contactName by remember { mutableStateOf("") }
+    var contactRole by remember { mutableStateOf("") }
     var contactPhone by remember { mutableStateOf("") }
     var contacts by remember { mutableStateOf(initialContactsAndNotes.contacts) }
     var notes by remember { mutableStateOf(initialContactsAndNotes.notes) }
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        title = { Text("Folder Metadata & Contacts") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Add Quick-Copy Field", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 20.dp),
+            shape = RoundedCornerShape(24.dp),
+            color = colors.surface,
+            border = BorderStroke(1.2.dp, colors.accent.copy(alpha = 0.5f)),
+            shadowElevation = 20.dp
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 18.dp, end = 12.dp, top = 14.dp, bottom = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Manage Metadata & Contacts", color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = colors.textSecondary)
+                    }
+                }
+                HorizontalDivider(color = colors.glassBorder.copy(alpha = 0.25f))
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 460.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("METADATA FIELDS (${fields.size})", color = colors.accent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    fields.forEachIndexed { idx, field ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = field.key,
+                                onValueChange = { k ->
+                                    fields = fields.toMutableList().apply { this[idx] = field.copy(key = k) }
+                                },
+                                label = { Text("Label") },
+                                singleLine = true,
+                                modifier = Modifier.weight(0.45f)
+                            )
+                            OutlinedTextField(
+                                value = field.value,
+                                onValueChange = { v ->
+                                    fields = fields.toMutableList().apply { this[idx] = field.copy(value = v) }
+                                },
+                                label = { Text("Value") },
+                                singleLine = true,
+                                modifier = Modifier.weight(0.55f)
+                            )
+                            IconButton(
+                                onClick = { fields = fields.toMutableList().apply { removeAt(idx) } },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete Field", tint = SemanticColors.ConflictCoral, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = fieldKey,
+                            onValueChange = { fieldKey = it },
+                            label = { Text("New Label") },
+                            singleLine = true,
+                            modifier = Modifier.weight(0.45f)
+                        )
+                        OutlinedTextField(
+                            value = fieldValue,
+                            onValueChange = { fieldValue = it },
+                            label = { Text("New Value") },
+                            singleLine = true,
+                            modifier = Modifier.weight(0.55f)
+                        )
+                        IconButton(
+                            onClick = {
+                                if (fieldKey.isNotBlank() && fieldValue.isNotBlank()) {
+                                    fields = fields + QuickMetadataField(fieldKey.trim(), fieldValue.trim())
+                                    fieldKey = ""
+                                    fieldValue = ""
+                                }
+                            },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = "Add Field", tint = colors.accent)
+                        }
+                    }
+
+                    HorizontalDivider(color = colors.glassBorder.copy(alpha = 0.25f))
+
+                    Text("LINKED CONTACTS (${contacts.size})", color = colors.accent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    contacts.forEachIndexed { idx, contact ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(colors.surfaceElevated.copy(alpha = 0.65f))
+                                .padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = contact.name,
+                                    onValueChange = { n ->
+                                        contacts = contacts.toMutableList().apply { this[idx] = contact.copy(name = n) }
+                                    },
+                                    label = { Text("Name") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedTextField(
+                                    value = contact.role,
+                                    onValueChange = { r ->
+                                        contacts = contacts.toMutableList().apply { this[idx] = contact.copy(role = r) }
+                                    },
+                                    label = { Text("Role") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = { contacts = contacts.toMutableList().apply { removeAt(idx) } },
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete Contact", tint = SemanticColors.ConflictCoral, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                            OutlinedTextField(
+                                value = contact.phone,
+                                onValueChange = { p ->
+                                    contacts = contacts.toMutableList().apply { this[idx] = contact.copy(phone = p) }
+                                },
+                                label = { Text("Phone") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(
+                            value = contactName,
+                            onValueChange = { contactName = it },
+                            label = { Text("New Name") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = contactRole,
+                            onValueChange = { contactRole = it },
+                            label = { Text("Role") },
+                            singleLine = true,
+                            modifier = Modifier.weight(0.9f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = contactPhone,
+                            onValueChange = { contactPhone = it },
+                            label = { Text("Phone Number") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = {
+                                if (contactName.isNotBlank() && contactPhone.isNotBlank()) {
+                                    contacts = contacts + LinkedContact(
+                                        name = contactName.trim(),
+                                        role = contactRole.trim().ifBlank { "Contact" },
+                                        phone = contactPhone.trim()
+                                    )
+                                    contactName = ""
+                                    contactRole = ""
+                                    contactPhone = ""
+                                }
+                            },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = "Add Contact", tint = colors.accent)
+                        }
+                    }
+
+                    HorizontalDivider(color = colors.glassBorder.copy(alpha = 0.25f))
+
                     OutlinedTextField(
-                        value = fieldKey,
-                        onValueChange = { fieldKey = it },
-                        label = { Text("Label") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = fieldValue,
-                        onValueChange = { fieldValue = it },
-                        label = { Text("Value") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
+                        value = notes,
+                        onValueChange = { notes = it },
+                        label = { Text("Quick Notes") },
+                        modifier = Modifier.fillMaxWidth(),
+                        maxLines = 3
                     )
                 }
-                TextButton(onClick = {
-                    if (fieldKey.isNotBlank() && fieldValue.isNotBlank()) {
-                        fields = fields + QuickMetadataField(fieldKey.trim(), fieldValue.trim())
-                        fieldKey = ""
-                        fieldValue = ""
-                    }
-                }) { Text("+ Add Field (${fields.size} saved)") }
 
-                Text("Add Linked Contact", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(
-                        value = contactName,
-                        onValueChange = { contactName = it },
-                        label = { Text("Name") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = contactPhone,
-                        onValueChange = { contactPhone = it },
-                        label = { Text("Phone") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
+                HorizontalDivider(color = colors.glassBorder.copy(alpha = 0.25f))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = onDismiss) { Text("Cancel") }
+                    Spacer(Modifier.width(8.dp))
+                    Button(onClick = {
+                        val cleanedFields = fields.filter { it.key.isNotBlank() && it.value.isNotBlank() }.toMutableList()
+                        if (fieldKey.isNotBlank() && fieldValue.isNotBlank()) {
+                            cleanedFields.add(QuickMetadataField(fieldKey.trim(), fieldValue.trim()))
+                        }
+                        val cleanedContacts = contacts.filter { it.name.isNotBlank() && it.phone.isNotBlank() }.toMutableList()
+                        if (contactName.isNotBlank() && contactPhone.isNotBlank()) {
+                            cleanedContacts.add(
+                                LinkedContact(contactName.trim(), contactRole.trim().ifBlank { "Contact" }, contactPhone.trim())
+                            )
+                        }
+                        onSave(cleanedFields, ContactsAndNotes(cleanedContacts, notes.trim()))
+                    }) { Text("Save All") }
                 }
-                TextButton(onClick = {
-                    if (contactName.isNotBlank() && contactPhone.isNotBlank()) {
-                        contacts = contacts + LinkedContact(contactName.trim(), "Contact", contactPhone.trim())
-                        contactName = ""
-                        contactPhone = ""
-                    }
-                }) { Text("+ Add Contact (${contacts.size} saved)") }
-
-                OutlinedTextField(
-                    value = notes,
-                    onValueChange = { notes = it },
-                    label = { Text("Quick Notes") },
-                    modifier = Modifier.fillMaxWidth(),
-                    maxLines = 3
-                )
             }
-        },
-        confirmButton = {
-            Button(onClick = { onSave(fields, ContactsAndNotes(contacts, notes.trim())) }) {
-                Text("Save")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
         }
-    )
+    }
 }

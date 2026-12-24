@@ -1,72 +1,68 @@
 # 🔐 D Locker — Your Personal Document Vault
 
-A modern, zero-knowledge personal document vault for Android built with **Kotlin** and **Jetpack Compose**. Engineered with mandatory **`.dloc` AES-256-GCM** end-to-end encryption, strictly in-app offline viewers, modern **Quick View Cards**, inbuilt **`llamaindex/OCRia-nano v1.5.1`** offline OCR, single-folder Google Drive sync (`My Drive / D-Locker`), **Biometric + PIN** security, and automated daily **12:00 AM GitHub** update checking and installation.
+A modern, offline-first personal document vault for Android built with **Kotlin** and **Jetpack Compose (Material 3)**. Engineered with a next-gen glassmorphic UI, end-to-end client-side encryption, strictly in-app offline viewers for all formats, **Quick View Cards** powered by inbuilt **`llamaindex/OCRia-nano v1.5.1`**, tag-backed folders with complete Add/Edit/Delete controls, automatic folder-mirrored **Google Drive Sync** (`My Drive / D-Locker`), and **Biometric HUD + Circular Glass PIN** security.
 
 ---
 
 ## 📖 About The Project
 
-**D Locker** (*Your Personal Document Vault*) is a standalone, offline-first personal document management and encryption platform designed for users who demand complete privacy without sacrificing convenience across devices.
+**D Locker** (*Your Personal Document Vault*) is a standalone personal document management and private vault app designed for users who want strong zero-knowledge privacy without sacrificing speed, visual polish, or multi-device convenience.
 
-Equipped with **Google Tink Streaming AEAD** encryption, an inbuilt **ONNX Runtime CPU** OCR engine, and a 4-theme Material 3 visual system, D Locker securely stores, organizes, and renders your critical personal records—from vehicle RCs and insurance policies to IDs, spreadsheets, and presentations—while keeping every synced file strictly encrypted.
-
-Whether accessing offline documents in a low-signal area, syncing seamlessly across multiple devices via a single canonical Google Drive folder, or scanning documents for instant Quick View metadata extraction, D Locker guarantees zero-knowledge protection and 100% in-app viewing with no external app handoffs.
+From vehicle RC books and insurance policies to ID cards, Word/Excel spreadsheets, PDFs, and presentations, D Locker keeps every uploaded document in its exact original format, renders everything strictly inside the app with zero external handoffs, extracts searchable metadata 100% offline on CPU, and automatically mirrors your folder hierarchy—including uploads, moves, renames, restores, and deletions—inside a single canonical **`My Drive / D-Locker`** vault folder across all your devices.
 
 ---
 
-## ✨ Comprehensive Feature Details
+## ✨ Key Features (`v1.5.5`)
 
-### 🛡️ 1. Strict `.dloc` End-to-End Encryption
-* **Google Tink Streaming AEAD (`AES256_GCM_HKDF_1MB`):** Memory-safe chunked AES-256-GCM encryption protecting documents of any size before they touch storage or the cloud.
-* **Mandatory Cloud & Synced-Offline E2EE:** Every file uploaded to Google Drive and every synced-offline copy stored in your local SAF folder is strictly encrypted as `.dloc` and cannot be disabled.
-* **Optional Local-Only Plain Mode:** Dedicated **Local-Only** folders (never synced to Google Drive) encrypt as `.dloc` by default, with an optional toggle to store plain readable files strictly for non-synced local storage.
-* **Master Passphrase Protection:** Zero-knowledge key architecture ensuring your cloud files remain completely unreadable outside D Locker.
+### 🎨 1. Next-Gen Glassmorphic UI & 4-Theme Design Engine
+- **Animated Splash & Cyber-Vault Lock Screen:** Swirling neon-cyan orbital splash screen, animated concentric **Biometric HUD fingerprint scanner ring**, and a custom **3×4 circular frosted-glass numeric PIN keypad**.
+- **Floating Pill Glass Navigation Bar:** Translucent floating 3-tab capsule (`Vault` · `Sync` · `Settings`) with a luminous active-tab glow.
+- **Customizable Bento Dashboard:** Horizontal 2×2 **Bento Tag Folders** and **My Folders** tiles, compact **Pinned Favorites** shelf, customizable Home sections, and a native Material 3 **Create New Folder** bottom sheet with visual Icon & Accent Color pickers.
+- **Built-In 4-Theme Engine:** Preview and switch seamlessly via **2×2 live mini-phone theme cards** in *Settings → Appearance* (**Cyber-Vault Blue**, **Daylight Emerald**, **Sunset Amber**, and **Nordic Forest**), with **Dark / Light / Auto System** modes, **High-Contrast Mode**, and **Glassmorphic Blur FX**.
 
-### 📄 2. Original Format Preservation & Strictly In-App Viewing
-* **Exact Format Integrity:** Every uploaded file is preserved in its exact original format (`.pdf`, `.doc`, `.docx`, `.xls`, `.xlsx`, `.csv`, `.ppt`, `.pptx`, images, and text) inside `.dloc`.
-* **100% In-Memory Decryption:** Encrypted `.dloc` files are decrypted strictly in-memory when opened—never leaving unencrypted temporary files behind on disk.
-* **Zero External Handoffs:** All supported document types render natively 100% inside D Locker with zero external `ACTION_VIEW` intents.
-* **Personalized Display Names:** Assign custom human-friendly labels to any document (e.g., `Papa Bike RC`) while keeping its encrypted backend filename untouched.
+### 🏷️ 2. Complete Add / Edit / Delete Across Every Vault Item
+- **Tags & Individual Tag Folders:** Default categories (**Vehicles**, **Personal IDs**, **Finance & Tax**) and every user-created tag own an individual folder locally and in Google Drive (`My Drive / D-Locker / <TagName>/`). Add, edit, or delete any tag from Home Bento cards, inside the Tag Folder, *Customize Home Page*, or *Manage Document Tags*.
+- **Unlimited Custom Folders & Nested Subfolders:** Add, rename, restyle (icon & accent color), or delete any folder or subfolder directly from Home, Folder Detail, or Subfolder cards.
+- **Folder Metadata Fields:** Add (`+ Add`), **1-tap Copy**, **Edit**, or **Delete** any individual metadata field inline on the folder card or in bulk via *Manage Metadata & Contacts*.
+- **Linked Contacts & Quick Notes:** Add (`+ Add Contact` with Name, Role & Phone), **1-tap Call**, **Edit**, or **Delete** any linked contact or quick note directly inline or in bulk.
+- **Document Organization:** Personalized Display Names (e.g., `Papa Bike RC` while keeping backend filename untouched), **Move Document** between any folders, cross-folder tagging, and a **30-Day Soft-Delete Trash Bin** for both folders and documents.
 
-### 🧠 3. Modern Quick View Cards & Inbuilt `llamaindex/OCRia-nano v1.5.1`
-* **100% Offline CPU OCR:** Powered by bundled **`llamaindex/OCRia-nano v1.5.1`** ONNX Runtime models running locally on-device with no cloud APIs, GPU requirements, or background daemons.
-* **Auto-Scan & Batch-Scan:** Automatically extract key fields on new uploads or batch-scan already-uploaded documents anytime.
-* **Editable Quick View Cards:** Add, edit, or delete manual metadata fields directly on each document's Quick View Card for instant at-a-glance reference.
-* **Global Quick View Toggle:** Enable or disable Quick View Cards globally anytime from **Settings**.
+### ☁️ 3. Automatic Google Drive Sync (Mirroring Uploads, Moves, Renames & Deletes)
+- **Single Canonical Vault (`My Drive / D-Locker`):** Native Google Sign-In (`auth/drive.file`) converges all devices signed into your account onto one shared `D-Locker` root folder.
+- **Exact Folder & Subfolder Mirroring:** Saving a file inside any folder or nested subfolder (e.g., `vijay` or `Vehicles / Bike 1`) mirrors that exact folder tree in Google Drive.
+- **Full Lifecycle Auto-Sync:** Uploads, scans, A4 ID PDFs, moves, renames, **Trash deletions**, **Trash restores**, and **Permanent Deletions** automatically sync to Google Drive in the background—backed by Doze-friendly `WorkManager` retries when offline.
+- **Redesigned Sync Hub:** Circular radial storage gauge ring, 3-card Storage Breakdown (`Google Drive Master`, `Offline SAF Mirror`, `Local-Only`), Pending Upload Queue, Conflict Resolution (`Keep Server` / `Keep New` / `Keep Both`), Large File inspector, and integrated 30-Day Trash recovery.
+- **Per-Document & Per-Folder Offline Control:** Toggle **Offline Available ON/OFF** on individual documents or entire folders, with custom **SAF Offline Mirror Folder** selection and **Wi-Fi-Only Sync**.
 
-### ☁️ 4. Single Canonical Google Drive Sync (`My Drive / D-Locker`)
-* **Native Google Sign-In:** Uses the non-sensitive `auth/drive.file` scope for clean, serverless cloud authentication.
-* **Unified Multi-Device Folder:** Converges all signed-in devices onto a single canonical `My Drive / D-Locker` folder for effortless cross-device access.
-* **Selective Offline SAF Access:** Mirror selected folders offline to your device while keeping Google Drive as your encrypted cloud hub.
+### 📄 4. Original Format Preservation & Strictly In-App Viewing
+- **Exact Format Integrity:** Preserves `.pdf`, `.doc`, `.docx`, `.xls`, `.xlsx`, `.csv`, `.tsv`, `.ppt`, `.pptx`, images, text/code, and binary files in their exact original format.
+- **100% Strictly In-App Viewers:** Decrypts strictly in-memory (zeroed on exit) with zero external `ACTION_VIEW` handoffs—including native PDF rendering with **1-tap Night Mode**, zoomable/rotatable Image viewer, hardened offline Word/HTML viewer, multi-sheet Excel/CSV grid with cell copy, PowerPoint slide deck viewer, and a 2-row uncut document title header.
+- **Secure On-the-Fly Share & Print:** Export in Original Format or 100% Offline Converted PDF with optional **KYC Diagonal Watermark + Date Stamp**, **One-Time PDF Password**, and direct Android Print support.
 
-### 🔒 5. Biometric, PIN & Anti-Screenshot Security
-* **Flexible Authentication:** Add, change, remove, or toggle **Biometric** (Fingerprint / Face Unlock) and **PIN** login alongside your **Master Passphrase** anytime.
-* **Anti-Screenshot Protection (`FLAG_SECURE`):** Prevents unauthorized screenshots, screen recordings, and hides sensitive vault previews in Android's Recent Apps switcher.
+### 🧠 5. Quick View Cards, Offline OCR & Document Creation
+- **Inbuilt 100% Offline OCR (`llamaindex/OCRia-nano v1.5.1`):** Bundled ONNX Runtime CPU models extract document text and structured fields completely offline on-device—running strictly on-demand with zero background battery drain.
+- **Modern Quick View Cards:** 2×2 copyable field grid, horizontal action pill bar (`Offline ON/OFF`, `Tags`, `Move`, `Scan`, `Edit`, `Delete`), inline preview strips, full Add/Edit/Delete of manual fields, batch-scan for existing documents, and a global Quick View ON/OFF toggle in Settings.
+- **Document Scanner & Interactive A4 ID Card Composer:** Built-in ML Kit document scanner with AI cleanup plus a live white **A4 Sheet Composer** to place Front & Back ID photos onto a print-ready A4 PDF (`Low` / `Balanced` / `High`).
 
-### 🎨 6. 4-Theme Jetpack Compose Design System
-* **Curated Built-In Palettes:** Seamlessly switch between **Cyber-Vault Blue**, **Daylight Emerald**, **Sunset Amber**, and **Nordic Forest**.
-* **Modern Material 3 UI:** Clean Bento-inspired layout, crisp typography, and adaptive dark/light surfaces engineered for readability indoors and outdoors.
-
-### 🔄 7. Automated Daily GitHub Updates
-* **Scheduled 12:00 AM Checks:** Uses Android `WorkManager` to check `version.json` in this repository once daily at 12:00 AM.
-* **Direct In-App Download & Install:** Automatically notifies you when a new release is available and downloads & installs the signed APK directly inside the app.
-* **On-Demand & Toggleable:** Trigger an instant check via **Settings → App Updates → Check for Updates Now**, or disable automatic checks anytime.
+### 🔒 6. Zero-Knowledge Security & Ultra-Low Battery Footprint
+- **End-to-End Protected Storage:** Powered under the hood by **Google Tink Streaming AEAD (`AES256_GCM_HKDF_1MB`)** with AEAD + MD5 integrity verification for all cloud and synced-offline copies (with an optional Local-Only plain-file toggle strictly for non-synced folders).
+- **Flexible Vault Lock:** Add, change, toggle, or remove **Biometric** (Fingerprint / Face) and **4–8 digit PIN** login alongside your **Master Passphrase**, plus configurable **Auto-Lock** (`Immediate` / `1 min` / `5 min`), **`FLAG_SECURE`** anti-screenshot/recording guard, and **Multi-Device QR Key Transfer**.
+- **Minimal Background Battery Usage:** Zero persistent background services, zero wake locks, on-demand OCR, and Doze-friendly `WorkManager` jobs only.
 
 ---
 
-## 📊 Feature & Security Matrix
+## 📊 Feature & Architecture Matrix
 
-| Feature / Capability | Description | Mode / Engine | Configurable |
-| :--- | :--- | :--- | :--- |
-| **Cloud & Synced E2EE** | Mandatory `.dloc` encryption for Drive & synced-offline SAF | Google Tink `AES256_GCM_HKDF_1MB` | Always ON (Mandatory) |
-| **Local-Only Storage** | Non-synced local vault folders | `.dloc` E2EE / Plain File | Per-Folder Toggle |
-| **In-App Viewers** | Native offline rendering (PDF, Office, CSV, Images, Text) | In-Memory Decryption (Zero `ACTION_VIEW`) | Built-In |
-| **Offline OCR** | Structured text & metadata extraction | `llamaindex/OCRia-nano v1.5.1` (ONNX CPU) | Auto-Scan / Batch-Scan |
-| **Quick View Cards** | Pin, add, edit, and delete extracted & manual fields | On-Device Metadata | Global ON/OFF Toggle |
-| **Google Drive Sync** | Single canonical `My Drive / D-Locker` folder | Native Google Sign-In (`auth/drive.file`) | Multi-Device Sync |
-| **App Security** | Biometric, PIN, Master Passphrase & `FLAG_SECURE` | AndroidX Biometric + Keystore | Add / Change / Toggle |
-| **Theme Engine** | Cyber-Vault Blue, Daylight Emerald, Sunset Amber, Nordic Forest | Jetpack Compose Material 3 | Settings → Appearance |
-| **Auto-Updater** | Daily 12:00 AM GitHub `version.json` check & APK install | Android `WorkManager` | Auto Toggle + Manual Check |
+| Feature / Capability | Details | Engine / Technology |
+| :--- | :--- | :--- |
+| **Vault Protection** | Mandatory client-side encryption for Drive & synced-offline copies; optional toggle on Local-Only folders | Google Tink `AES256_GCM_HKDF_1MB` + Android Keystore |
+| **Authentication** | Biometric HUD ring, Circular Glass PIN keypad, Master Passphrase & `FLAG_SECURE` | AndroidX BiometricPrompt + PBKDF2 + Keystore |
+| **In-App Viewers** | PDF (Night Mode), Word, Excel/CSV, PowerPoint, Images, Text/Code (Zero `ACTION_VIEW`) | Native `PdfRenderer`, Offline Parsers, Hardened WebView |
+| **Offline OCR** | On-demand extraction & batch-scan feeding Quick View Cards and instant search | Bundled `llamaindex/OCRia-nano v1.5.1` (ONNX CPU) |
+| **Tags, Folders & Meta** | Full Add/Edit/Delete for Tags, Folders, Subfolders, Metadata, Linked Contacts & Quick Notes | Room SQLite (`v5`) + FTS4 |
+| **Cloud Sync** | Automatic sync mirroring folders, uploads, moves, renames, restores & deletions in `My Drive / D-Locker` | Google Drive API v3 (`auth/drive.file`) + `WorkManager` |
+| **Document Tools** | Multi-page scanner, Interactive Front/Back A4 ID Composer, KYC Watermark & Password PDF share | ML Kit Document Scanner + PDFBox-Android |
+| **Design System** | 4 Themes with live 2×2 visual previews, Floating Pill Nav Bar, High-Contrast & Blur FX | Jetpack Compose + Material 3 |
 
 ---
 
@@ -76,73 +72,46 @@ Whether accessing offline documents in a low-signal area, syncing seamlessly acr
 
 Download the latest signed Release APK directly from the GitHub Releases page:
 
-* 📦 **Latest Release:** [Download D Locker Releases](https://github.com/Ronak-Patra/D-Locker/releases)
+- 📦 **Releases:** https://github.com/Ronak-Patra/D-Locker/releases
 
-1. Download `D-Locker-vX.X.X-release.apk` on your Android device.
+1. Download `D-Locker-v1.5.5-release.apk` onto your Android device (Android 8.0+).
 2. Open the APK and allow **Install from Unknown Sources** if prompted.
-3. Launch **D Locker**, set up your Master Passphrase / Biometric lock, and sign in with Google Drive.
+3. Launch **D Locker**, set up your Master Passphrase, PIN, and Biometrics, and sign in with Google to enable automatic Drive folder sync.
 
 ### Option B: Building from Source
 
 #### Prerequisites
-* **Android Studio:** Latest stable release (Kotlin + Gradle support)
-* **JDK:** Version 17 or higher
-* **Android Device / Emulator:** Android 10+ recommended
+- **Android Studio:** Latest stable release (Kotlin + Gradle support)
+- **JDK:** Version 17 or higher
+- **Android SDK:** Compile/Target SDK 35 (Min SDK 26)
 
 #### 1. Clone the Repository
 ```bash
-git clone [https://github.com/Ronak-Patra/D-Locker.git](https://github.com/Ronak-Patra/D-Locker.git)
+git clone https://github.com/Ronak-Patra/D-Locker.git
 cd D-Locker
 ```
 
-#### 2. Build the Signed Release APK
+#### 2. Run Unit Tests & Build the Release APK
 ```powershell
-.\gradlew.bat assembleRelease
+.\gradlew.bat testDebugUnitTest assembleRelease
 ```
 
-The compiled APK will be generated in `app/build/outputs/apk/release/`.
-
----
-
-## 🔄 Publishing a New Update (Auto-Updater Workflow)
-
-1. Increment `versionCode` and `versionName` in `app/build.gradle.kts` and build the signed Release APK:
-   ```powershell
-   .\gradlew.bat assembleRelease
-   ```
-2. Create a new GitHub Release on [https://github.com/Ronak-Patra/D-Locker/releases](https://github.com/Ronak-Patra/D-Locker/releases) (e.g., tag `v1.5.1`) and upload the signed APK (e.g., `D-Locker-v1.5.1-release.apk`).
-3. Update `version.json` on the `main` branch with the new `versionCode`, `versionName`, `changelog`, and matching `apkUrl`:
-   ```json
-   {
-     "versionCode": 2,
-     "versionName": "1.5.1",
-     "changelog": "What changed in v1.5.1",
-     "apkUrl": "[https://github.com/Ronak-Patra/D-Locker/releases/latest/download/D-Locker-v1.5.1-release.apk](https://github.com/Ronak-Patra/D-Locker/releases/latest/download/D-Locker-v1.5.1-release.apk)"
-   }
-   ```
-4. Every installed copy of **D Locker** will detect the update automatically at **12:00 AM** (or immediately via **Settings → App Updates → Check for Updates Now**) and download & install the APK directly inside the app!
+The compiled APK will be generated at `app/build/outputs/apk/release/app-release.apk`.
 
 ---
 
 ## 🛠️ Built With
 
-* **Core UI:** Kotlin & Jetpack Compose (Material 3)
-* **Encryption:** Google Tink Streaming AEAD (`AES256_GCM_HKDF_1MB`) & Android Keystore
-* **Offline OCR:** `llamaindex/OCRia-nano v1.5.1` via ONNX Runtime Android (CPU)
-* **Cloud Sync & Auth:** Google Drive API (`auth/drive.file`) & Native Google Sign-In
-* **Security:** AndroidX BiometricPrompt, PIN Lock & `FLAG_SECURE`
-* **Background Tasks:** Android `WorkManager` (Daily 12:00 AM GitHub Update Checker)
-* **Storage:** Android Storage Access Framework (SAF) & Local Database
+- **UI & Architecture:** Kotlin, Jetpack Compose (Material 3), Coroutines & StateFlow
+- **Security:** Google Tink Streaming AEAD (`AES256_GCM_HKDF_1MB`), Android Keystore, BiometricPrompt, `FLAG_SECURE`, ZXing QR Key Transfer
+- **Database & Storage:** Room SQLite + FTS4, DataStore Preferences, Android Storage Access Framework (SAF)
+- **Offline OCR & Scanning:** `llamaindex/OCRia-nano v1.5.1` (ONNX Runtime Android CPU) & ML Kit Document Scanner
+- **Cloud & Background Jobs:** Google Drive REST API v3 (`auth/drive.file`), Play Services Authorization, OkHttp, Android `WorkManager`
+- **Document Tools:** Android `PdfRenderer`, PDFBox-Android, Coil, Android Print Framework
 
 ---
 
-## 📚 Documentation
+## ⚖️ Privacy & Backup Notice
 
-* **Full Product & Technical Blueprint:** [`SPECIFICATION.md`](SPECIFICATION.md)
-
----
-
-## ⚖️ Disclaimer
-
-> [!NOTE]
-> **D Locker** uses strict zero-knowledge client-side encryption (`.dloc`). Because your Master Passphrase and encryption keys are never stored on any external server, losing your Master Passphrase will permanently prevent decryption of your `.dloc` files. Always keep a secure backup of your passphrase.
+> [!IMPORTANT]
+> **D Locker** uses zero-knowledge client-side encryption. Your Master Passphrase and vault key are never stored on any external server—if you lose your Master Passphrase and have no backup device or QR key transfer, previously encrypted cloud files cannot be recovered. Keep a secure backup of your Master Passphrase or QR key.

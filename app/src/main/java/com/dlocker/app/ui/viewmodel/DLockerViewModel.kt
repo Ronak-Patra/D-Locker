@@ -374,6 +374,7 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repo.deleteFolder(folderId)
             showMessage("Folder moved to Trash")
+            triggerAutoSyncInBackground()
         }
     }
 
@@ -381,6 +382,7 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repo.restoreFolder(folderId)
             showMessage("Folder restored from Trash")
+            triggerAutoSyncInBackground()
         }
     }
 
@@ -388,6 +390,7 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repo.permanentlyDeleteFolder(folder)
             showMessage("Permanently deleted folder \"${folder.name}\"")
+            triggerAutoSyncInBackground()
         }
     }
 
@@ -420,6 +423,7 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repo.deleteTagAndFolder(tagId)
             showMessage("Tag removed")
+            triggerAutoSyncInBackground()
         }
     }
 
@@ -699,6 +703,7 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repo.softDeleteDocument(docId)
             showMessage("Moved to 30-day Trash Bin")
+            triggerAutoSyncInBackground()
         }
     }
 
@@ -706,6 +711,7 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repo.restoreDocument(docId)
             showMessage("Document restored from Trash")
+            triggerAutoSyncInBackground()
         }
     }
 
@@ -713,6 +719,7 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repo.permanentlyDeleteDocument(doc)
             showMessage("Permanently deleted ${doc.fileName}")
+            triggerAutoSyncInBackground()
         }
     }
 
@@ -766,8 +773,14 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
             _isSyncing.value = true
             try {
                 val summary = container.oneSidedSyncEngine.runFullOneSidedSync(token)
-                if (summary.errorMessage == null && (summary.uploadedCount > 0 || summary.pulledChangesCount > 0)) {
-                    showMessage("Auto-synced to Google Drive (${summary.uploadedCount} uploaded)")
+                if (summary.errorMessage == null && (summary.uploadedCount > 0 || summary.deletedCount > 0 || summary.pulledChangesCount > 0)) {
+                    val parts = buildList {
+                        if (summary.uploadedCount > 0) add("${summary.uploadedCount} synced")
+                        if (summary.deletedCount > 0) add("${summary.deletedCount} deleted in Drive")
+                    }
+                    if (parts.isNotEmpty()) {
+                        showMessage("Auto-synced: ${parts.joinToString(", ")}")
+                    }
                 }
             } catch (_: Exception) {
                 // WorkManager immediate job will automatically retry once network/token settles
