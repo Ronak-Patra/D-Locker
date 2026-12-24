@@ -50,6 +50,8 @@ data class FolderEntity(
     val deletedAt: Long? = null,
     @ColumnInfo(name = "sort_order", defaultValue = "0")
     val sortOrder: Int = 0,
+    @ColumnInfo(name = "is_tag_folder", defaultValue = "0")
+    val isTagFolder: Boolean = false,
     @ColumnInfo(name = "updated_at")
     val updatedAt: Long = System.currentTimeMillis()
 )
@@ -155,7 +157,11 @@ data class TagEntity(
     val id: Long = 0,
     val name: String,
     @ColumnInfo(name = "color_hex")
-    val colorHex: String = "#00E5FF"
+    val colorHex: String = "#00E5FF",
+    @ColumnInfo(name = "icon_name", defaultValue = "'label'")
+    val iconName: String = "label",
+    @ColumnInfo(name = "folder_id")
+    val folderId: Long? = null
 )
 
 @Entity(
@@ -247,5 +253,15 @@ data class FolderWithCount(
     @ColumnInfo(name = "local_encryption_enabled") val localEncryptionEnabled: Boolean,
     @ColumnInfo(name = "is_quick_show") val isQuickShow: Boolean,
     @ColumnInfo(name = "sort_order") val sortOrder: Int = 0,
+    @ColumnInfo(name = "is_tag_folder") val isTagFolder: Boolean = false,
+    @ColumnInfo(name = "document_count") val documentCount: Int
+)
+
+data class TagWithCount(
+    val id: Long,
+    val name: String,
+    @ColumnInfo(name = "color_hex") val colorHex: String,
+    @ColumnInfo(name = "icon_name") val iconName: String,
+    @ColumnInfo(name = "folder_id") val folderId: Long?,
     @ColumnInfo(name = "document_count") val documentCount: Int
 )

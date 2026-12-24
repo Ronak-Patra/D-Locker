@@ -23,8 +23,8 @@ android {
         applicationId = "com.dlocker.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.5.2"
+        versionCode = 5
+        versionName = "1.5.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

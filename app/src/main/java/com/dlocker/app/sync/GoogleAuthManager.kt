@@ -61,6 +61,29 @@ class GoogleAuthManager(private val appContext: Context) {
     }
 
     /**
+     * Silently acquires or refreshes a Google Drive OAuth2 access token in the background
+     * (with zero UI prompt) once the user has previously granted Drive access.
+     * Used for automatic upload sync and background WorkManager sync.
+     */
+    suspend fun tryGetSilentAccessToken(): String? {
+        cachedAccessToken?.takeIf { it.isNotBlank() }?.let { return it }
+        return runCatching {
+            val request = AuthorizationRequest.builder()
+                .setRequestedScopes(DRIVE_SCOPES)
+                .build()
+            val result = Identity.getAuthorizationClient(appContext)
+                .authorize(request)
+                .await()
+            if (!result.hasResolution() && !result.accessToken.isNullOrBlank()) {
+                cachedAccessToken = result.accessToken
+                result.accessToken
+            } else {
+                null
+            }
+        }.getOrNull()
+    }
+
+    /**
      * Returns the exact package name & SHA-1 certificate fingerprint of the currently running APK
      * so users can verify their Google Cloud Console Android OAuth Client with zero guesswork.
      */

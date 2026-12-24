@@ -41,6 +41,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
+import androidx.compose.material.icons.automirrored.rounded.Label
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
@@ -121,6 +122,7 @@ fun InAppViewerScreen(
     onBack: () -> Unit,
     onPersonalizeName: () -> Unit,
     onMoveToFolder: () -> Unit,
+    onManageTags: () -> Unit,
     onToggleOfflineAvailable: (Boolean) -> Unit,
     onOpenQuickView: () -> Unit,
     onPrint: (ByteArray) -> Unit,
@@ -231,6 +233,13 @@ fun InAppViewerScreen(
                         imageVector = Icons.AutoMirrored.Rounded.DriveFileMove,
                         contentDescription = "Move to Folder",
                         tint = SemanticColors.CloudSkyBlue
+                    )
+                }
+                IconButton(onClick = onManageTags) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Label,
+                        contentDescription = "Manage Tags",
+                        tint = SemanticColors.EncryptedViolet
                     )
                 }
                 IconButton(onClick = onOpenQuickView) {

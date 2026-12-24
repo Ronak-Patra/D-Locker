@@ -17,18 +17,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -59,20 +55,18 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Animated cinematic splash screen for D Locker.
- *
- * Designed on a pure obsidian `#000000` -> deep midnight `#050A14` canvas matching the
- * Android 12+ system splash window so there is zero color-contrast flash and maximum
- * visibility for the glowing neon-cyan D Locker emblem.
+ * Animated cinematic splash screen matching D Locker's signature obsidian cyber-vault aesthetic:
+ * swirling cyan orbital light ribbons, glowing emblem, wordmark with neon light beam,
+ * frosted "Private Document Vault" capsule, and subtle bottom security footer.
  */
 @Composable
 fun AnimatedSplashScreen(
     onFinished: () -> Unit
 ) {
-    val logoScale = remember { Animatable(0.68f) }
+    val logoScale = remember { Animatable(0.72f) }
     val logoAlpha = remember { Animatable(0f) }
     val wordmarkAlpha = remember { Animatable(0f) }
-    val wordmarkOffsetY = remember { Animatable(26f) }
+    val wordmarkOffsetY = remember { Animatable(22f) }
     val beamProgress = remember { Animatable(0f) }
     val taglineAlpha = remember { Animatable(0f) }
     val exitAlpha = remember { Animatable(1f) }
@@ -82,7 +76,7 @@ fun AnimatedSplashScreen(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3600, easing = LinearEasing),
+            animation = tween(durationMillis = 5200, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "outer_orbit"
@@ -91,26 +85,23 @@ fun AnimatedSplashScreen(
         initialValue = 360f,
         targetValue = 0f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2600, easing = LinearEasing),
+            animation = tween(durationMillis = 3800, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "inner_orbit"
     )
     val pulseScale by infiniteTransition.animateFloat(
-        initialValue = 0.92f,
-        targetValue = 1.08f,
+        initialValue = 0.94f,
+        targetValue = 1.07f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "glow_pulse"
     )
 
     LaunchedEffect(Unit) {
-        // Stage 1: Emblem spring pop-in
-        launch {
-            logoAlpha.animateTo(1f, tween(420, easing = FastOutSlowInEasing))
-        }
+        launch { logoAlpha.animateTo(1f, tween(420, easing = FastOutSlowInEasing)) }
         launch {
             logoScale.animateTo(
                 targetValue = 1f,
@@ -120,174 +111,151 @@ fun AnimatedSplashScreen(
                 )
             )
         }
-
-        // Stage 2: Wordmark glides in
-        delay(260)
-        launch { wordmarkAlpha.animateTo(1f, tween(420, easing = FastOutSlowInEasing)) }
-        launch { wordmarkOffsetY.animateTo(0f, tween(450, easing = FastOutSlowInEasing)) }
-
-        // Stage 3: Signature neon-cyan horizontal light beam expands outward
-        delay(220)
-        launch { beamProgress.animateTo(1f, tween(520, easing = FastOutSlowInEasing)) }
-
-        // Stage 4: Tagline & security pill appear
-        delay(220)
-        taglineAlpha.animateTo(1f, tween(380))
-
-        // Hold briefly so user sees the full brand lockup cleanly, then smooth fade out
-        delay(780)
-        exitAlpha.animateTo(0f, tween(280, easing = FastOutSlowInEasing))
+        delay(240)
+        launch { wordmarkAlpha.animateTo(1f, tween(400, easing = FastOutSlowInEasing)) }
+        launch { wordmarkOffsetY.animateTo(0f, tween(420, easing = FastOutSlowInEasing)) }
+        delay(200)
+        launch { beamProgress.animateTo(1f, tween(480, easing = FastOutSlowInEasing)) }
+        delay(180)
+        taglineAlpha.animateTo(1f, tween(360))
+        delay(720)
+        exitAlpha.animateTo(0f, tween(260, easing = FastOutSlowInEasing))
         onFinished()
     }
 
-    val neonCyan = Color(0xFF00E5FF)
-    val electricBlue = Color(0xFF1D4ED8)
-    val vaultViolet = Color(0xFFA855F7)
+    val neonCyan = Color(0xFF38E8FF)
+    val electricBlue = Color(0xFF2575FC)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(Color(0xFF000000), Color(0xFF050B16), Color(0xFF000000))
+                    colors = listOf(Color(0xFF04080F), Color(0xFF071322), Color(0xFF03070D))
                 )
             )
-            .alpha(exitAlpha.value),
-        contentAlignment = Alignment.Center
+            .alpha(exitAlpha.value)
     ) {
-        // Ambient pulsing aura behind the emblem
+        // Swirling full-bleed luminous orbital light ribbons + radial emblem aura
         Canvas(modifier = Modifier.fillMaxSize()) {
             val center = Offset(size.width / 2f, size.height * 0.43f)
-            val baseRadius = size.minDimension * 0.44f * pulseScale
+            val auraRadius = size.minDimension * 0.56f * pulseScale
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        neonCyan.copy(alpha = 0.24f * logoAlpha.value),
+                        neonCyan.copy(alpha = 0.22f * logoAlpha.value),
                         electricBlue.copy(alpha = 0.14f * logoAlpha.value),
                         Color.Transparent
                     ),
                     center = center,
-                    radius = baseRadius
+                    radius = auraRadius
                 ),
-                radius = baseRadius,
+                radius = auraRadius,
                 center = center
             )
+
+            // Large sweeping elliptical orbital arcs echoing the splash mockup
+            val bigOvalW = size.width * 1.48f
+            val bigOvalH = size.width * 1.25f
+            val bigTopLeft = Offset(center.x - bigOvalW / 2f, center.y - bigOvalH / 2f + 40f)
+            rotate(degrees = -22f + (outerOrbitAngle * 0.12f), pivot = center) {
+                drawArc(
+                    brush = Brush.sweepGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            neonCyan.copy(alpha = 0.65f * logoAlpha.value),
+                            Color.White.copy(alpha = 0.45f * logoAlpha.value),
+                            electricBlue.copy(alpha = 0.4f * logoAlpha.value),
+                            Color.Transparent
+                        ),
+                        center = center
+                    ),
+                    startAngle = 195f,
+                    sweepAngle = 155f,
+                    useCenter = false,
+                    topLeft = bigTopLeft,
+                    size = Size(bigOvalW, bigOvalH),
+                    style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round)
+                )
+                drawArc(
+                    brush = Brush.sweepGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            neonCyan.copy(alpha = 0.55f * logoAlpha.value),
+                            Color.Transparent
+                        ),
+                        center = center
+                    ),
+                    startAngle = 25f,
+                    sweepAngle = 130f,
+                    useCenter = false,
+                    topLeft = bigTopLeft,
+                    size = Size(bigOvalW, bigOvalH),
+                    style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
+
+            // Secondary subtle counter-tilted cyan ribbon
+            val midW = size.width * 1.18f
+            val midH = size.width * 1.02f
+            val midTopLeft = Offset(center.x - midW / 2f, center.y - midH / 2f + 20f)
+            rotate(degrees = 18f - (innerOrbitAngle * 0.1f), pivot = center) {
+                drawArc(
+                    brush = Brush.sweepGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            electricBlue.copy(alpha = 0.45f * logoAlpha.value),
+                            neonCyan.copy(alpha = 0.35f * logoAlpha.value),
+                            Color.Transparent
+                        ),
+                        center = center
+                    ),
+                    startAngle = 140f,
+                    sweepAngle = 180f,
+                    useCenter = false,
+                    topLeft = midTopLeft,
+                    size = Size(midW, midH),
+                    style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
         }
 
+        // Main Center Brand Lockup
         Column(
             modifier = Modifier
+                .align(Alignment.Center)
                 .fillMaxWidth()
                 .padding(horizontal = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            // Animated Orbital Rings + Crisp Official D Locker Emblem
-            Box(
-                modifier = Modifier.size(216.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .alpha(logoAlpha.value)
-                ) {
-                    val ringPad = 14.dp.toPx()
-                    val outerSize = Size(size.width - ringPad * 2, size.height - ringPad * 2)
-                    val outerTopLeft = Offset(ringPad, ringPad)
-
-                    // Subtle static outer halo track
-                    drawArc(
-                        color = neonCyan.copy(alpha = 0.14f),
-                        startAngle = 0f,
-                        sweepAngle = 360f,
-                        useCenter = false,
-                        topLeft = outerTopLeft,
-                        size = outerSize,
-                        style = Stroke(width = 1.5.dp.toPx())
-                    )
-
-                    // Sweeping neon-cyan primary orbital arc
-                    rotate(outerOrbitAngle) {
-                        drawArc(
-                            brush = Brush.sweepGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    neonCyan.copy(alpha = 0.9f),
-                                    electricBlue.copy(alpha = 0.7f),
-                                    Color.Transparent
-                                )
-                            ),
-                            startAngle = 0f,
-                            sweepAngle = 140f,
-                            useCenter = false,
-                            topLeft = outerTopLeft,
-                            size = outerSize,
-                            style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
-                        )
-                    }
-
-                    // Counter-rotating inner violet/blue accent arc
-                    val innerPad = 26.dp.toPx()
-                    val innerSize = Size(size.width - innerPad * 2, size.height - innerPad * 2)
-                    val innerTopLeft = Offset(innerPad, innerPad)
-                    rotate(innerOrbitAngle) {
-                        drawArc(
-                            brush = Brush.sweepGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    vaultViolet.copy(alpha = 0.75f),
-                                    neonCyan.copy(alpha = 0.65f),
-                                    Color.Transparent
-                                )
-                            ),
-                            startAngle = 180f,
-                            sweepAngle = 110f,
-                            useCenter = false,
-                            topLeft = innerTopLeft,
-                            size = innerSize,
-                            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
-                        )
-                    }
-                }
-
-                // Official Glowing D Locker Emblem on pure dark backdrop (100% vivid & crisp)
-                Image(
-                    painter = painterResource(id = R.drawable.dlocker_emblem),
-                    contentDescription = "D Locker Logo",
-                    modifier = Modifier
-                        .size(146.dp)
-                        .graphicsLayer {
-                            scaleX = logoScale.value
-                            scaleY = logoScale.value
-                            alpha = logoAlpha.value
-                        },
-                    contentScale = ContentScale.Fit
-                )
-            }
+            Image(
+                painter = painterResource(id = R.drawable.dlocker_emblem),
+                contentDescription = "D Locker Logo",
+                modifier = Modifier
+                    .size(164.dp)
+                    .graphicsLayer {
+                        scaleX = logoScale.value
+                        scaleY = logoScale.value
+                        alpha = logoAlpha.value
+                    },
+                contentScale = ContentScale.Fit
+            )
 
             Spacer(Modifier.height(14.dp))
 
-            // Wordmark: Glowing Cyan "D" + Crisp Pure White "Locker"
             Text(
                 text = buildAnnotatedString {
                     withStyle(
                         SpanStyle(
-                            brush = Brush.verticalGradient(listOf(Color(0xFF38F9FF), Color(0xFF0095FF))),
+                            brush = Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFD8F7FF))),
                             fontWeight = FontWeight.ExtraBold
                         )
                     ) {
-                        append("D ")
-                    }
-                    withStyle(
-                        SpanStyle(
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
-                    ) {
-                        append("Locker")
+                        append("D Locker")
                     }
                 },
-                fontSize = 36.sp,
+                fontSize = 38.sp,
                 letterSpacing = (-0.5).sp,
                 modifier = Modifier.graphicsLayer {
                     alpha = wordmarkAlpha.value
@@ -295,65 +263,74 @@ fun AnimatedSplashScreen(
                 }
             )
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(6.dp))
 
-            // Signature Expanding Horizontal Neon-Cyan Light Beam
+            // Signature Neon-Cyan Horizontal Light Beam
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(0.68f * beamProgress.value.coerceAtLeast(0.01f))
+                    .fillMaxWidth(0.62f * beamProgress.value.coerceAtLeast(0.01f))
                     .height(2.5.dp)
                     .alpha(beamProgress.value)
                     .background(
                         Brush.horizontalGradient(
                             colors = listOf(
                                 Color.Transparent,
-                                neonCyan.copy(alpha = 0.85f),
+                                neonCyan.copy(alpha = 0.9f),
                                 Color.White,
-                                neonCyan.copy(alpha = 0.85f),
+                                neonCyan.copy(alpha = 0.9f),
                                 Color.Transparent
                             )
                         )
                     )
             )
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
 
-            // Tagline + Zero-Knowledge Security Badge
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.alpha(taglineAlpha.value)
             ) {
                 Text(
                     text = "Your Personal Document Vault",
-                    color = Color(0xFFCBD5E1),
-                    fontSize = 14.sp,
-                    letterSpacing = 0.8.sp,
+                    color = Color(0xFFB6C6DC),
+                    fontSize = 15.sp,
+                    letterSpacing = 0.4.sp,
                     fontWeight = FontWeight.Medium
                 )
-                Spacer(Modifier.height(16.dp))
-                Row(
+                Spacer(Modifier.height(22.dp))
+                Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .background(Color(0xFF0F172A).copy(alpha = 0.85f))
-                        .border(1.dp, neonCyan.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(Color(0x9912243B), Color(0xCC18324F), Color(0x9912243B))
+                            )
+                        )
+                        .border(1.dp, neonCyan.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
+                        .padding(horizontal = 22.dp, vertical = 9.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Lock,
-                        contentDescription = null,
-                        tint = neonCyan,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
                     Text(
                         text = "Private Document Vault",
-                        color = Color(0xFF94A3B8),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
+                        color = Color(0xFFEAF6FF),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
                     )
                 }
             }
         }
+
+        // Bottom Discreet Security Pillars Footer
+        Text(
+            text = "SECURE  •  PRIVATE  •  OFFLINE",
+            color = Color(0xFF7B90AC),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 2.sp,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 26.dp)
+                .alpha(taglineAlpha.value)
+        )
     }
 }

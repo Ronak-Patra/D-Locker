@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -34,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -43,12 +45,16 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dlocker.app.data.db.DocumentEntity
 import com.dlocker.app.data.db.FolderWithCount
+import com.dlocker.app.data.db.TagWithCount
+import com.dlocker.app.ui.components.A4IdComposerDialog
 import com.dlocker.app.ui.components.AmbientVaultBackground
 import com.dlocker.app.ui.components.BatchOcriaScanDialog
+import com.dlocker.app.ui.components.CreateTagDialog
 import com.dlocker.app.ui.components.CustomizeHomeDialog
 import com.dlocker.app.ui.components.DLockerBottomBar
 import com.dlocker.app.ui.components.DocumentQuickViewDialog
 import com.dlocker.app.ui.components.EditFolderAppearanceDialog
+import com.dlocker.app.ui.components.ManageDocumentTagsDialog
 import com.dlocker.app.ui.components.MoveDocumentDialog
 import com.dlocker.app.ui.components.PersonalizeDisplayNameDialog
 import com.dlocker.app.ui.components.QuickViewEditorDialog
@@ -177,6 +183,15 @@ private sealed class AppRoute {
     data object OfflineCollection : AppRoute()
 }
 
+private data class EditableFolderTarget(
+    val id: Long,
+    val name: String,
+    val iconName: String,
+    val accentColorHex: String,
+    val isTagFolder: Boolean = false,
+    val tagId: Long? = null
+)
+
 @Composable
 private fun DLockerAppRoot(
     activity: FragmentActivity,
@@ -189,6 +204,7 @@ private fun DLockerAppRoot(
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val isUnlocked by viewModel.isUnlocked.collectAsStateWithLifecycle()
     val rootFolders by viewModel.rootFolders.collectAsStateWithLifecycle()
+    val tagsWithCounts by viewModel.tagsWithCounts.collectAsStateWithLifecycle()
     val allFolders by viewModel.allFolders.collectAsStateWithLifecycle()
     val favoriteDocs by viewModel.favoriteDocs.collectAsStateWithLifecycle()
     val recentDocs by viewModel.recentDocs.collectAsStateWithLifecycle()
@@ -198,6 +214,7 @@ private fun DLockerAppRoot(
     val conflicts by viewModel.conflicts.collectAsStateWithLifecycle()
     val largestFiles by viewModel.largestFiles.collectAsStateWithLifecycle()
     val trashDocs by viewModel.trashDocs.collectAsStateWithLifecycle()
+    val trashFolders by viewModel.trashFolders.collectAsStateWithLifecycle()
     val driveBytes by viewModel.driveTotalBytes.collectAsStateWithLifecycle()
     val offlineBytes by viewModel.offlineMirrorBytes.collectAsStateWithLifecycle()
     val localOnlyBytes by viewModel.localOnlyBytes.collectAsStateWithLifecycle()
@@ -221,16 +238,33 @@ private fun DLockerAppRoot(
         return
     }
 
-    // Quick View, Personalize Name, Move, Customize Home & Batch OCRia-nano Dialog States
+    // Quick View, Personalize Name, Move, Tags, Folder Edit/Delete, Customize Home & Batch OCRia-nano Dialog States
     var pendingUploadForQuickView by remember { mutableStateOf<Triple<Long, Uri, String?>?>(null) }
     var activeQuickViewDocId by remember { mutableStateOf<Long?>(null) }
     var editingQuickViewDoc by remember { mutableStateOf<DocumentEntity?>(null) }
     var renamingDoc by remember { mutableStateOf<DocumentEntity?>(null) }
     var movingDoc by remember { mutableStateOf<DocumentEntity?>(null) }
+    var managingTagsDoc by remember { mutableStateOf<DocumentEntity?>(null) }
+    var managingTagsInitialIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var showCustomizeHome by remember { mutableStateOf(false) }
-    var editingFolderAppearance by remember { mutableStateOf<FolderWithCount?>(null) }
+    var editingFolderTarget by remember { mutableStateOf<EditableFolderTarget?>(null) }
+    var deletingFolderConfirm by remember { mutableStateOf<FolderWithCount?>(null) }
+    var deletingTagConfirm by remember { mutableStateOf<TagWithCount?>(null) }
+    var showCreateTagDialog by remember { mutableStateOf(false) }
     var showCreateRootFolderDialog by remember { mutableStateOf(false) }
     var batchScanScope by remember { mutableStateOf<Pair<Long?, String>?>(null) }
+
+    LaunchedEffect(managingTagsDoc?.id) {
+        val doc = managingTagsDoc
+        managingTagsInitialIds = if (doc != null) {
+            viewModel.getDocumentTagIds(doc.id)
+        } else {
+            emptySet()
+        }
+    }
+
+    fun fallbackFolderId(): Long? =
+        rootFolders.firstOrNull()?.id ?: tagsWithCounts.firstOrNull()?.folderId ?: allFolders.firstOrNull()?.id
 
     fun navigateTo(route: AppRoute) {
         routeStack = routeStack + route
@@ -274,29 +308,28 @@ private fun DLockerAppRoot(
     // Track target folder & slot for file import / scan / A4 ID composer
     var pendingImportFolderId by remember { mutableStateOf<Long?>(null) }
     var pendingImportSlot by remember { mutableStateOf<String?>(null) }
+    var a4ComposerFolderId by remember { mutableStateOf<Long?>(null) }
     var pendingA4FrontUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingA4BackUri by remember { mutableStateOf<Uri?>(null) }
 
     // File Picker -> opens UploadWithQuickViewDialog so user can scan & create/edit Quick View Card!
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        val folderId = pendingImportFolderId ?: rootFolders.firstOrNull()?.id
+        val folderId = pendingImportFolderId ?: fallbackFolderId()
         if (uri != null && folderId != null) {
             pendingUploadForQuickView = Triple(folderId, uri, pendingImportSlot)
         }
         pendingImportSlot = null
     }
 
-    // A4 ID Card Front + Back Image Picker
+    // A4 ID Card Front + Back Image Pickers (feeds interactive A4IdComposerDialog)
     val a4BackPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { backUri ->
-        val frontUri = pendingA4FrontUri
-        val folderId = pendingImportFolderId ?: rootFolders.firstOrNull()?.id
-        if (frontUri != null && backUri != null && folderId != null) {
-            viewModel.saveA4IdCardPdf(folderId, frontUri, backUri, "ID_Card")
+        if (backUri != null) {
+            pendingA4BackUri = backUri
         }
-        pendingA4FrontUri = null
     }
 
     val a4FrontPickerLauncher = rememberLauncherForActivityResult(
@@ -304,8 +337,6 @@ private fun DLockerAppRoot(
     ) { frontUri ->
         if (frontUri != null) {
             pendingA4FrontUri = frontUri
-            viewModel.showMessage("Front selected — now choose Back side of ID Card")
-            a4BackPickerLauncher.launch("image/*")
         }
     }
 
@@ -344,7 +375,7 @@ private fun DLockerAppRoot(
         if (result.resultCode == android.app.Activity.RESULT_OK) {
             val scanResult = GmsDocumentScanningResult.fromActivityResultIntent(result.data)
             val pdfUri = scanResult?.pdf?.uri
-            val targetFolderId = pendingImportFolderId ?: rootFolders.firstOrNull()?.id
+            val targetFolderId = pendingImportFolderId ?: fallbackFolderId()
             if (pdfUri != null && targetFolderId != null) {
                 viewModel.importScannedPdfToFolder(targetFolderId, pdfUri)
             }
@@ -415,26 +446,25 @@ private fun DLockerAppRoot(
     }
 
     AmbientVaultBackground {
-        Scaffold(
-            containerColor = Color.Transparent,
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            bottomBar = {
-                if (currentRoute is AppRoute.MainTabs) {
-                    DLockerBottomBar(
-                        selectedTab = selectedTab,
-                        onSelectTab = { selectedTab = it }
+        Box(modifier = Modifier.fillMaxSize()) {
+            Scaffold(
+                containerColor = Color.Transparent,
+                snackbarHost = {
+                    SnackbarHost(
+                        hostState = snackbarHostState,
+                        modifier = Modifier.padding(bottom = if (currentRoute is AppRoute.MainTabs) 82.dp else 8.dp)
                     )
                 }
-            }
-        ) { innerPadding ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-            ) {
+            ) { innerPadding ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = innerPadding.calculateTopPadding())
+                ) {
                 when (val route = currentRoute) {
                     is AppRoute.MainTabs -> when (selectedTab) {
                         0 -> VaultHomeScreen(
+                            tagsWithCounts = tagsWithCounts,
                             rootFolders = rootFolders,
                             favoriteDocs = favoriteDocs,
                             recentDocs = recentDocs,
@@ -450,16 +480,40 @@ private fun DLockerAppRoot(
                             showFavorites = prefs.showHomeFavorites,
                             showRecentDocs = prefs.showHomeRecentDocs,
                             onSearchQueryChange = viewModel::setSearchQuery,
-                            onQuickScanClick = { launchDocumentScanner(rootFolders.firstOrNull()?.id) },
+                            onQuickScanClick = { launchDocumentScanner(fallbackFolderId()) },
                             onSyncNowClick = { startGoogleSignInOrSync() },
                             onQuickLockClick = { viewModel.lockVault() },
                             onCustomizeHomeClick = { showCustomizeHome = true },
+                            onOpenTagFolder = { folderId -> navigateTo(AppRoute.FolderDetail(folderId)) },
+                            onCreateTagClick = { showCreateTagDialog = true },
+                            onEditTag = { tag ->
+                                editingFolderTarget = EditableFolderTarget(
+                                    id = tag.folderId ?: -1L,
+                                    name = tag.name,
+                                    iconName = tag.iconName,
+                                    accentColorHex = tag.colorHex,
+                                    isTagFolder = true,
+                                    tagId = tag.id
+                                )
+                            },
+                            onDeleteTag = { tag -> deletingTagConfirm = tag },
                             onOpenFolder = { id -> navigateTo(AppRoute.FolderDetail(id)) },
+                            onEditFolder = { folder ->
+                                editingFolderTarget = EditableFolderTarget(
+                                    id = folder.id,
+                                    name = folder.name,
+                                    iconName = folder.iconName,
+                                    accentColorHex = folder.accentColorHex,
+                                    isTagFolder = false
+                                )
+                            },
+                            onDeleteFolder = { folder -> deletingFolderConfirm = folder },
                             onOpenOfflineCollection = { navigateTo(AppRoute.OfflineCollection) },
                             onDocumentTap = ::handleDocumentTap,
                             onViewFullDocument = { docId -> navigateTo(AppRoute.InAppViewer(docId)) },
                             onPersonalizeName = { doc -> renamingDoc = doc },
                             onMoveDocument = { doc -> movingDoc = doc },
+                            onManageDocumentTags = { doc -> managingTagsDoc = doc },
                             onToggleDocumentOffline = { doc, enabled ->
                                 viewModel.toggleDocumentOfflineAvailable(doc.id, enabled)
                             },
@@ -471,14 +525,14 @@ private fun DLockerAppRoot(
                             onToggleFavorite = viewModel::toggleFavorite,
                             onDeleteDocument = viewModel::softDeleteDocument,
                             onOpenTrash = { navigateTo(AppRoute.TrashBin) },
-                            onCreateFolder = { name, mode, localEncrypt, tpl, quickShow ->
+                            onCreateFolder = { name, mode, localEncrypt, iconName, colorHex, tpl, quickShow ->
                                 viewModel.createFolder(
                                     name = name,
                                     parentId = null,
                                     storageMode = mode,
                                     localEncryptionEnabled = localEncrypt,
-                                    iconName = tpl.defaultIcon,
-                                    accentColorHex = tpl.defaultAccentHex,
+                                    iconName = iconName,
+                                    accentColorHex = colorHex,
                                     template = tpl,
                                     isQuickShow = quickShow
                                 )
@@ -491,13 +545,19 @@ private fun DLockerAppRoot(
                             syncQueue = syncQueue,
                             conflicts = conflicts,
                             largestFiles = largestFiles,
+                            trashDocs = trashDocs,
+                            trashFolders = trashFolders,
                             isSyncing = isSyncing,
                             onSyncNow = { startGoogleSignInOrSync() },
                             onCancelQueueItem = viewModel::cancelSyncQueueItem,
                             onResolveKeepLocal = viewModel::resolveConflictKeepLocal,
                             onResolveKeepServer = viewModel::resolveConflictKeepServer,
                             onResolveKeepBoth = viewModel::resolveConflictKeepBoth,
-                            onOpenDocumentInApp = { docId -> navigateTo(AppRoute.InAppViewer(docId)) }
+                            onOpenDocumentInApp = { docId -> navigateTo(AppRoute.InAppViewer(docId)) },
+                            onRestoreDocument = viewModel::restoreDocument,
+                            onDeleteDocumentForever = viewModel::permanentlyDeleteDocument,
+                            onRestoreFolder = viewModel::restoreFolder,
+                            onDeleteFolderForever = viewModel::permanentlyDeleteFolder
                         )
                         else -> SettingsScreen(
                             prefs = prefs,
@@ -549,16 +609,48 @@ private fun DLockerAppRoot(
                             .collectAsStateWithLifecycle(initialValue = emptyList())
 
                         folder?.let { f ->
+                            val owningTag = tagsWithCounts.firstOrNull { it.folderId == f.id }
                             FolderDetailScreen(
                                 folder = f,
                                 subfolders = subfolders,
                                 documents = docs,
                                 onBack = { navigateBack() },
+                                onEditCurrentFolder = {
+                                    editingFolderTarget = EditableFolderTarget(
+                                        id = f.id,
+                                        name = f.name,
+                                        iconName = f.iconName,
+                                        accentColorHex = f.accentColorHex,
+                                        isTagFolder = f.isTagFolder,
+                                        tagId = owningTag?.id
+                                    )
+                                },
+                                onDeleteCurrentFolder = {
+                                    if (owningTag != null) {
+                                        viewModel.deleteTag(owningTag.id)
+                                    } else {
+                                        viewModel.deleteFolder(f.id)
+                                    }
+                                    navigateBack()
+                                },
                                 onOpenSubfolder = { subId -> navigateTo(AppRoute.FolderDetail(subId)) },
+                                onEditSubfolder = { sub ->
+                                    editingFolderTarget = EditableFolderTarget(
+                                        id = sub.id,
+                                        name = sub.name,
+                                        iconName = sub.iconName,
+                                        accentColorHex = sub.accentColorHex,
+                                        isTagFolder = false
+                                    )
+                                },
+                                onDeleteSubfolder = { sub ->
+                                    viewModel.deleteFolder(sub.id)
+                                },
                                 onDocumentTap = ::handleDocumentTap,
                                 onViewFullDocument = { docId -> navigateTo(AppRoute.InAppViewer(docId)) },
                                 onPersonalizeName = { doc -> renamingDoc = doc },
                                 onMoveDocument = { doc -> movingDoc = doc },
+                                onManageDocumentTags = { doc -> managingTagsDoc = doc },
                                 onToggleDocumentOffline = { doc, enabled ->
                                     viewModel.toggleDocumentOfflineAvailable(doc.id, enabled)
                                 },
@@ -574,22 +666,22 @@ private fun DLockerAppRoot(
                                 },
                                 onScanDocumentClick = { launchDocumentScanner(f.id) },
                                 onComposeA4IdCardClick = {
-                                    pendingImportFolderId = f.id
-                                    viewModel.showMessage("Select Front side of ID Card")
-                                    a4FrontPickerLauncher.launch("image/*")
+                                    a4ComposerFolderId = f.id
+                                    pendingA4FrontUri = null
+                                    pendingA4BackUri = null
                                 },
                                 onToggleOfflineMode = { enabled -> viewModel.toggleFolderOffline(f.id, enabled) },
                                 onToggleLocalOnlyEncryption = { enabled ->
                                     viewModel.toggleLocalOnlyEncryption(f.id, enabled)
                                 },
-                                onCreateSubfolder = { name, mode, localEncrypt, tpl, quickShow ->
+                                onCreateSubfolder = { name, mode, localEncrypt, iconName, colorHex, tpl, quickShow ->
                                     viewModel.createFolder(
                                         name = name,
                                         parentId = f.id,
                                         storageMode = mode,
                                         localEncryptionEnabled = localEncrypt,
-                                        iconName = tpl.defaultIcon,
-                                        accentColorHex = tpl.defaultAccentHex,
+                                        iconName = iconName,
+                                        accentColorHex = colorHex,
                                         template = tpl,
                                         isQuickShow = quickShow
                                     )
@@ -616,6 +708,7 @@ private fun DLockerAppRoot(
                                 onBack = { navigateBack() },
                                 onPersonalizeName = { renamingDoc = d },
                                 onMoveToFolder = { movingDoc = d },
+                                onManageTags = { managingTagsDoc = d },
                                 onToggleOfflineAvailable = { enabled ->
                                     viewModel.toggleDocumentOfflineAvailable(d.id, enabled)
                                 },
@@ -648,9 +741,12 @@ private fun DLockerAppRoot(
 
                     is AppRoute.TrashBin -> TrashBinScreen(
                         trashDocs = trashDocs,
+                        trashFolders = trashFolders,
                         onBack = { navigateBack() },
                         onRestore = viewModel::restoreDocument,
-                        onDeleteForever = viewModel::permanentlyDeleteDocument
+                        onDeleteForever = viewModel::permanentlyDeleteDocument,
+                        onRestoreFolder = viewModel::restoreFolder,
+                        onDeleteFolderForever = viewModel::permanentlyDeleteFolder
                     )
 
                     is AppRoute.OfflineCollection -> OfflineAvailableScreen(
@@ -660,6 +756,7 @@ private fun DLockerAppRoot(
                         onViewFullDocument = { docId -> navigateTo(AppRoute.InAppViewer(docId)) },
                         onPersonalizeName = { doc -> renamingDoc = doc },
                         onMoveDocument = { doc -> movingDoc = doc },
+                        onManageDocumentTags = { doc -> managingTagsDoc = doc },
                         onToggleDocumentOffline = { doc, enabled ->
                             viewModel.toggleDocumentOfflineAvailable(doc.id, enabled)
                         },
@@ -671,19 +768,33 @@ private fun DLockerAppRoot(
                         onDeleteDocument = viewModel::softDeleteDocument
                     )
                 }
+                }
+            }
+
+            if (currentRoute is AppRoute.MainTabs) {
+                Box(modifier = Modifier.align(Alignment.BottomCenter)) {
+                    DLockerBottomBar(
+                        selectedTab = selectedTab,
+                        onSelectTab = { selectedTab = it }
+                    )
+                }
             }
         }
     }
 
-    // 1. Upload with Quick View Card Creation + Personalized Display Name Dialog
+    // 1. Upload with Quick View Card Creation + Personalized Display Name + Tags Dialog
     pendingUploadForQuickView?.let { (folderId, uri, slot) ->
+        val owningTagId = tagsWithCounts.firstOrNull { it.folderId == folderId }?.id
         UploadWithQuickViewDialog(
             uri = uri,
             defaultCreateQuickView = prefs.quickViewEnabled,
+            availableTags = tagsWithCounts,
+            initialSelectedTagIds = setOfNotNull(owningTagId),
+            onQuickCreateTag = { tagName -> viewModel.createTagWithFolder(tagName) },
             previewScan = { viewModel.previewScanUriForQuickView(it) },
             onDismiss = { pendingUploadForQuickView = null },
-            onConfirmUpload = { displayName, card ->
-                viewModel.importUriToFolder(folderId, uri, slot, displayName, card)
+            onConfirmUpload = { displayName, card, tagIds ->
+                viewModel.importUriToFolder(folderId, uri, slot, displayName, card, tagIds)
                 pendingUploadForQuickView = null
             }
         )
@@ -722,6 +833,10 @@ private fun DLockerAppRoot(
                     onMoveToFolder = {
                         activeQuickViewDocId = null
                         movingDoc = doc
+                    },
+                    onManageTags = {
+                        activeQuickViewDocId = null
+                        managingTagsDoc = doc
                     },
                     onEditQuickView = {
                         activeQuickViewDocId = null
@@ -773,6 +888,21 @@ private fun DLockerAppRoot(
         )
     }
 
+    // 4B. Manage Document Tags Dialog (makes document visible inside every selected Tag's individual folder!)
+    managingTagsDoc?.let { doc ->
+        ManageDocumentTagsDialog(
+            document = doc,
+            allTags = tagsWithCounts,
+            initialTagIds = managingTagsInitialIds,
+            onQuickCreateTag = { tagName -> viewModel.createTagWithFolder(tagName) },
+            onDismiss = { managingTagsDoc = null },
+            onSave = { selectedTagIds ->
+                viewModel.setDocumentTags(doc.id, selectedTagIds)
+                managingTagsDoc = null
+            }
+        )
+    }
+
     // 5. Customize Home Page Dialog (Sections + Reorder/Edit/Delete Folders)
     if (showCustomizeHome) {
         CustomizeHomeDialog(
@@ -781,39 +911,130 @@ private fun DLockerAppRoot(
             onDismiss = { showCustomizeHome = false },
             onUpdateLayout = viewModel::updateHomeLayout,
             onReorderFolder = viewModel::reorderRootFolder,
-            onEditFolder = { folder -> editingFolderAppearance = folder },
+            onEditFolder = { folder ->
+                editingFolderTarget = EditableFolderTarget(
+                    id = folder.id,
+                    name = folder.name,
+                    iconName = folder.iconName,
+                    accentColorHex = folder.accentColorHex,
+                    isTagFolder = false
+                )
+            },
             onDeleteFolder = { folderId -> viewModel.deleteFolder(folderId) },
             onCreateNewFolder = { showCreateRootFolderDialog = true }
         )
     }
 
-    editingFolderAppearance?.let { folder ->
+    // 5B. Edit ANY Folder, Subfolder, or Tag + Folder
+    editingFolderTarget?.let { target ->
         EditFolderAppearanceDialog(
-            folder = folder,
-            onDismiss = { editingFolderAppearance = null },
+            initialName = target.name,
+            initialIconName = target.iconName,
+            initialColorHex = target.accentColorHex,
+            dialogTitle = if (target.isTagFolder) "Edit Tag & Folder" else "Edit Folder",
+            nameLabel = if (target.isTagFolder) "Tag / Folder Name" else "Folder Name",
+            onDismiss = { editingFolderTarget = null },
             onSave = { newName, iconName, colorHex ->
-                viewModel.updateFolderAppearance(folder.id, newName, iconName, colorHex)
-                editingFolderAppearance = null
+                if (target.isTagFolder && target.tagId != null) {
+                    viewModel.updateTag(target.tagId, newName, iconName, colorHex)
+                } else {
+                    viewModel.updateFolderAppearance(target.id, newName, iconName, colorHex)
+                }
+                editingFolderTarget = null
+            }
+        )
+    }
+
+    // 5C. Create New Tag (automatically creates its own individual folder)
+    if (showCreateTagDialog) {
+        CreateTagDialog(
+            onDismiss = { showCreateTagDialog = false },
+            onCreate = { name, iconName, colorHex, storageMode ->
+                viewModel.createTagWithFolder(name, iconName, colorHex, storageMode)
+                showCreateTagDialog = false
+            }
+        )
+    }
+
+    // 5D. Delete Folder Confirmation (from Home Bento Card)
+    deletingFolderConfirm?.let { folder ->
+        AlertDialog(
+            onDismissRequest = { deletingFolderConfirm = null },
+            title = { Text("Delete Folder \"${folder.name}\"?") },
+            text = { Text("Move \"${folder.name}\" and its subfolders to the 30-day Trash Bin?") },
+            confirmButton = {
+                Button(onClick = {
+                    val targetId = folder.id
+                    deletingFolderConfirm = null
+                    viewModel.deleteFolder(targetId)
+                }) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingFolderConfirm = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // 5E. Delete Tag Confirmation (from Home Tag Bento Card)
+    deletingTagConfirm?.let { tag ->
+        AlertDialog(
+            onDismissRequest = { deletingTagConfirm = null },
+            title = { Text("Delete Tag \"#${tag.name}\"?") },
+            text = { Text("Remove tag #${tag.name} and move its tag folder to Trash? Files saved in other folders remain untouched.") },
+            confirmButton = {
+                Button(onClick = {
+                    val targetTagId = tag.id
+                    deletingTagConfirm = null
+                    viewModel.deleteTag(targetTagId)
+                }) { Text("Delete Tag") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingTagConfirm = null }) { Text("Cancel") }
             }
         )
     }
 
     if (showCreateRootFolderDialog) {
         com.dlocker.app.ui.screens.CreateFolderDialog(
-            title = "Create Custom Folder",
+            title = "Create New Folder",
             onDismiss = { showCreateRootFolderDialog = false },
-            onConfirm = { name, mode, localEncrypt, tpl, quickShow ->
+            onConfirm = { name, mode, localEncrypt, iconName, colorHex, tpl, quickShow ->
                 viewModel.createFolder(
                     name = name,
                     parentId = null,
                     storageMode = mode,
                     localEncryptionEnabled = localEncrypt,
-                    iconName = tpl.defaultIcon,
-                    accentColorHex = tpl.defaultAccentHex,
+                    iconName = iconName,
+                    accentColorHex = colorHex,
                     template = tpl,
                     isQuickShow = quickShow
                 )
                 showCreateRootFolderDialog = false
+            }
+        )
+    }
+
+    // 5F. Interactive ID Card A4 Composer Dialog (Sheet 3 Phone 3)
+    a4ComposerFolderId?.let { targetFolderId ->
+        A4IdComposerDialog(
+            frontUri = pendingA4FrontUri,
+            backUri = pendingA4BackUri,
+            onPickFront = { a4FrontPickerLauncher.launch("image/*") },
+            onPickBack = { a4BackPickerLauncher.launch("image/*") },
+            onDismiss = {
+                a4ComposerFolderId = null
+                pendingA4FrontUri = null
+                pendingA4BackUri = null
+            },
+            onGenerate = { title ->
+                val front = pendingA4FrontUri
+                val back = pendingA4BackUri
+                if (front != null && back != null) {
+                    viewModel.saveA4IdCardPdf(targetFolderId, front, back, title)
+                    a4ComposerFolderId = null
+                    pendingA4FrontUri = null
+                    pendingA4BackUri = null
+                }
             }
         )
     }

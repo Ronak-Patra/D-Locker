@@ -5,12 +5,16 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,8 +29,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
+import androidx.compose.material.icons.automirrored.rounded.Label
 import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
@@ -60,6 +66,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import com.dlocker.app.data.db.FolderEntity
 import com.dlocker.app.data.db.FolderWithCount
+import com.dlocker.app.data.db.TagWithCount
+import com.dlocker.app.data.model.StorageMode
 import com.dlocker.app.data.prefs.UserPreferences
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -75,13 +83,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.dlocker.app.R
 import com.dlocker.app.data.db.DocumentEntity
 import com.dlocker.app.data.model.DocumentQuickViewCard
 import com.dlocker.app.data.model.QuickMetadataField
@@ -105,6 +116,7 @@ fun DocumentQuickViewDialog(
     onViewFullDocument: () -> Unit,
     onToggleOfflineAvailable: (Boolean) -> Unit,
     onMoveToFolder: () -> Unit,
+    onManageTags: () -> Unit,
     onEditQuickView: () -> Unit,
     onRescanWithOcria: () -> Unit,
     onDeleteQuickView: () -> Unit,
@@ -117,22 +129,10 @@ fun DocumentQuickViewDialog(
     val cardShape = RoundedCornerShape(26.dp)
     val rimBrush = Brush.linearGradient(
         colors = listOf(
-            colors.accent.copy(alpha = 0.85f),
-            SemanticColors.EncryptedViolet.copy(alpha = 0.65f),
-            colors.accentSecondary.copy(alpha = 0.75f)
+            colors.accent.copy(alpha = 0.65f),
+            colors.glassBorder.copy(alpha = 0.45f),
+            colors.accentSecondary.copy(alpha = 0.55f)
         )
-    )
-    val headerGlowBrush = Brush.radialGradient(
-        colors = listOf(
-            colors.accent.copy(alpha = if (colors.isLight) 0.18f else 0.28f),
-            SemanticColors.EncryptedViolet.copy(alpha = if (colors.isLight) 0.06f else 0.12f),
-            Color.Transparent
-        ),
-        center = Offset(120f, 40f),
-        radius = 520f
-    )
-    val ctaGradient = Brush.horizontalGradient(
-        colors = listOf(colors.syncButtonBg, colors.accentSecondary)
     )
 
     fun copyField(label: String, value: String) {
@@ -148,349 +148,254 @@ fun DocumentQuickViewDialog(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 24.dp),
+                .padding(horizontal = 16.dp, vertical = 22.dp),
             shape = cardShape,
-            color = colors.surface,
-            border = BorderStroke(1.5.dp, rimBrush),
+            color = colors.canvas,
+            border = BorderStroke(1.2.dp, rimBrush),
             shadowElevation = 24.dp
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(headerGlowBrush)
-            ) {
-                // 1. Sleek Top Accent Header Strip
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 18.dp, end = 12.dp, top = 16.dp, bottom = 12.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        FileTypeBadge(
-                            fileName = document.fileName,
-                            modifier = Modifier.size(width = 46.dp, height = 48.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(colors.surface, colors.canvas)
                         )
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = colors.accent,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = "QUICK VIEW CARD",
-                                    color = colors.accent,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    letterSpacing = 1.2.sp
-                                )
-                            }
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = card.title.ifBlank { document.effectiveDisplayName },
-                                color = colors.textPrimary,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 19.sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                lineHeight = 22.sp
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = "File: ${document.fileName}",
-                                color = colors.textSecondary,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(CircleShape)
-                                .background(colors.surfaceElevated.copy(alpha = 0.85f))
-                                .border(1.dp, colors.glassBorder.copy(alpha = 0.5f), CircleShape)
-                                .clickable(onClick = onDismiss),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Close",
-                                tint = colors.textSecondary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-                }
-
-                // 2. Metadata & Per-Document Offline Toggle Strip
+                    )
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // 1. Sleek Top Bar matching Sheet 3 Phone 1: < + Mini Emblem ... X
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back",
+                                tint = colors.textPrimary
+                            )
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        Image(
+                            painter = painterResource(id = R.drawable.dlocker_emblem),
+                            contentDescription = "D Locker",
+                            modifier = Modifier.size(28.dp),
+                            contentScale = ContentScale.Fit
+                        )
+                    }
                     MiniCardChip(
                         icon = Icons.Rounded.Shield,
                         label = formatFileSize(document.fileSizeBytes),
                         tint = colors.accent
                     )
-                    if (card.autoScanned) {
-                        MiniCardChip(
-                            icon = Icons.Rounded.AutoAwesome,
-                            label = "OCRia-nano",
-                            tint = SemanticColors.ValidEmerald
-                        )
-                    }
-                    Spacer(Modifier.weight(1f))
-                    // Per-document Offline Available toggle chip right on the Quick View Card
+                }
+
+                // 2. Document Title & Subtitle
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = card.title.ifBlank { document.effectiveDisplayName },
+                        color = colors.textPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 21.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        lineHeight = 25.sp
+                    )
+                    Text(
+                        text = "Quick View • ${document.fileName}",
+                        color = colors.textSecondary,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                // 3. Horizontal Glass Action Pill Strip matching Sheet 3 Phone 1:
+                //    [● Offline ON] [Tags] [Move] [Scan] [Edit] [Delete]
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
                             .background(
-                                (if (document.isOfflinePinned) SemanticColors.ValidEmerald else colors.textSecondary)
-                                    .copy(alpha = 0.14f)
+                                if (document.isOfflinePinned) colors.accent.copy(alpha = 0.22f)
+                                else colors.surfaceElevated
                             )
                             .border(
                                 1.dp,
-                                (if (document.isOfflinePinned) SemanticColors.ValidEmerald else colors.textSecondary)
-                                    .copy(alpha = 0.45f),
+                                if (document.isOfflinePinned) colors.accent.copy(alpha = 0.7f)
+                                else colors.glassBorder.copy(alpha = 0.4f),
                                 RoundedCornerShape(999.dp)
                             )
                             .clickable { onToggleOfflineAvailable(!document.isOfflinePinned) }
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                            .padding(horizontal = 11.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = if (document.isOfflinePinned) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
-                            contentDescription = "Offline Available",
-                            tint = if (document.isOfflinePinned) SemanticColors.ValidEmerald else colors.textSecondary,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = if (document.isOfflinePinned) "Offline ON" else "Offline OFF",
-                            color = if (document.isOfflinePinned) SemanticColors.ValidEmerald else colors.textSecondary,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(14.dp))
-
-                // Subtle Neon Accent Hairline Divider
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp)
-                        .height(1.dp)
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(
-                                    Color.Transparent,
-                                    colors.accent.copy(alpha = 0.55f),
-                                    SemanticColors.EncryptedViolet.copy(alpha = 0.55f),
-                                    Color.Transparent
-                                )
-                            )
-                        )
-                )
-
-                // 3. Scrollable Bento Card-Format Fields Body
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 330.dp)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(9.dp)
-                ) {
-                    if (card.fields.isEmpty()) {
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(colors.surfaceElevated.copy(alpha = 0.7f))
-                                .border(1.dp, colors.glassBorder.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
-                                .padding(16.dp),
-                            contentAlignment = Alignment.Center
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(if (document.isOfflinePinned) colors.accent else colors.textSecondary)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (document.isOfflinePinned) "Offline ON" else "Offline OFF",
+                            color = if (document.isOfflinePinned) colors.textPrimary else colors.textSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    QuickActionGlassPill(Icons.AutoMirrored.Rounded.Label, "Tags", onClick = onManageTags)
+                    QuickActionGlassPill(Icons.AutoMirrored.Rounded.DriveFileMove, "Move", onClick = onMoveToFolder)
+                    QuickActionGlassPill(Icons.Rounded.Refresh, "Scan", onClick = onRescanWithOcria)
+                    QuickActionGlassPill(Icons.Rounded.Edit, "Edit", onClick = onEditQuickView)
+                    QuickActionGlassPill(
+                        icon = Icons.Rounded.DeleteOutline,
+                        label = "Delete",
+                        tint = SemanticColors.ConflictCoral,
+                        onClick = { confirmDelete = true }
+                    )
+                }
+
+                // 4. Frosted Quick View Card Container matching Sheet 3 Phone 1
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 20.dp,
+                    backgroundColor = colors.surface.copy(alpha = if (colors.isLight) 0.96f else 0.92f),
+                    borderColor = colors.glassBorder.copy(alpha = 0.45f)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "No detail fields yet. Tap OCRia Scan or Edit Card below to populate fields.",
-                                color = colors.textSecondary,
-                                fontSize = 12.sp
+                                text = "Quick View Card",
+                                color = colors.textPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp
                             )
-                        }
-                    } else {
-                        // Pair compact fields into a sleek 2-column Bento grid; wide fields span full width
-                        val shortFields = mutableListOf<QuickMetadataField>()
-                        val wideFields = mutableListOf<QuickMetadataField>()
-                        card.fields.forEach { f ->
-                            if (f.value.length <= 20 && f.key.length <= 18) shortFields.add(f)
-                            else wideFields.add(f)
+                            if (card.autoScanned) {
+                                MiniCardChip(
+                                    icon = Icons.Rounded.AutoAwesome,
+                                    label = "OCRia-nano",
+                                    tint = SemanticColors.ValidEmerald
+                                )
+                            }
                         }
 
-                        shortFields.chunked(2).forEach { pair ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(9.dp)
-                            ) {
-                                pair.forEachIndexed { idx, field ->
-                                    val barColor = if (idx == 0) colors.accent else SemanticColors.EncryptedViolet
+                        // Scrollable 2x2 Recessed Field Grid
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 300.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (card.fields.isEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(colors.surfaceElevated.copy(alpha = 0.7f))
+                                        .border(1.dp, colors.glassBorder.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                                        .padding(16.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "No detail fields yet. Tap Scan or Edit above to populate fields.",
+                                        color = colors.textSecondary,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            } else {
+                                val shortFields = mutableListOf<QuickMetadataField>()
+                                val wideFields = mutableListOf<QuickMetadataField>()
+                                card.fields.forEach { f ->
+                                    if (f.value.length <= 22 && f.key.length <= 18) shortFields.add(f)
+                                    else wideFields.add(f)
+                                }
+
+                                shortFields.chunked(2).forEach { pair ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        pair.forEach { field ->
+                                            QuickViewFieldTile(
+                                                label = field.key,
+                                                value = field.value,
+                                                accentBarColor = colors.accent,
+                                                modifier = Modifier.weight(1f),
+                                                onCopy = { copyField(field.key, field.value) }
+                                            )
+                                        }
+                                        if (pair.size == 1) {
+                                            Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+
+                                wideFields.forEach { field ->
                                     QuickViewFieldTile(
                                         label = field.key,
                                         value = field.value,
-                                        accentBarColor = barColor,
-                                        modifier = Modifier.weight(1f),
+                                        accentBarColor = colors.accent,
+                                        modifier = Modifier.fillMaxWidth(),
                                         onCopy = { copyField(field.key, field.value) }
                                     )
                                 }
-                                if (pair.size == 1) {
-                                    Spacer(Modifier.weight(1f))
+                            }
+
+                            if (card.summaryNote.isNotBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(colors.surfaceElevated.copy(alpha = 0.72f))
+                                        .border(1.dp, colors.glassBorder.copy(alpha = 0.3f), RoundedCornerShape(12.dp))
+                                        .padding(10.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.Top) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.Notes,
+                                            contentDescription = null,
+                                            tint = colors.accent,
+                                            modifier = Modifier.size(15.dp).padding(top = 2.dp)
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = card.summaryNote,
+                                            color = colors.textSecondary,
+                                            fontSize = 12.sp,
+                                            lineHeight = 16.sp
+                                        )
+                                    }
                                 }
                             }
                         }
 
-                        wideFields.forEachIndexed { idx, field ->
-                            val barColor = when (idx % 3) {
-                                0 -> colors.accent
-                                1 -> SemanticColors.ValidEmerald
-                                else -> SemanticColors.ExpiringAmber
-                            }
-                            QuickViewFieldTile(
-                                label = field.key,
-                                value = field.value,
-                                accentBarColor = barColor,
-                                modifier = Modifier.fillMaxWidth(),
-                                onCopy = { copyField(field.key, field.value) }
-                            )
-                        }
-                    }
-
-                    // Stylish Summary Note Callout
-                    if (card.summaryNote.isNotBlank()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(colors.accent.copy(alpha = if (colors.isLight) 0.08f else 0.10f))
-                                .border(1.dp, colors.accent.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
-                                .padding(12.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.Top) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.Notes,
-                                    contentDescription = null,
-                                    tint = colors.accent,
-                                    modifier = Modifier.size(15.dp).padding(top = 2.dp)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Column {
-                                    Text(
-                                        text = "SUMMARY",
-                                        color = colors.accent,
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        letterSpacing = 1.sp
-                                    )
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(
-                                        text = card.summaryNote,
-                                        color = colors.textPrimary,
-                                        fontSize = 12.sp,
-                                        lineHeight = 17.sp
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 4. Modern Action Dock Footer (Hero "View Full Document" CTA + 3 Glass Pill Actions)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(colors.navBarBg.copy(alpha = 0.72f))
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    // Hero Gradient Button: View Full Document
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(ctaGradient)
-                            .clickable(onClick = onViewFullDocument)
-                            .padding(vertical = 13.dp, horizontal = 16.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Description,
-                                contentDescription = null,
-                                tint = colors.syncButtonText,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "View Full Document",
-                                color = colors.syncButtonText,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                contentDescription = null,
-                                tint = colors.syncButtonText,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-
-                    // Secondary Stylish Action Pills: Move | OCRia | Edit | Delete
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        CardActionPill(
-                            icon = Icons.AutoMirrored.Rounded.DriveFileMove,
-                            label = "Move",
-                            tint = SemanticColors.CloudSkyBlue,
-                            modifier = Modifier.weight(0.95f),
-                            onClick = onMoveToFolder
-                        )
-                        CardActionPill(
-                            icon = Icons.Rounded.Refresh,
-                            label = "Scan",
-                            tint = SemanticColors.ValidEmerald,
-                            modifier = Modifier.weight(0.95f),
-                            onClick = onRescanWithOcria
-                        )
-                        CardActionPill(
-                            icon = Icons.Rounded.Edit,
-                            label = "Edit",
-                            tint = colors.accent,
-                            modifier = Modifier.weight(0.9f),
-                            onClick = onEditQuickView
-                        )
-                        CardActionPill(
-                            icon = Icons.Rounded.DeleteOutline,
-                            label = "Delete",
-                            tint = SemanticColors.ConflictCoral,
-                            modifier = Modifier.weight(0.95f),
-                            onClick = { confirmDelete = true }
+                        // Hero Luminous Cyan-to-Blue CTA Button inside the Card matching Sheet 3 Phone 1
+                        HeroGradientButton(
+                            text = "View Full Document",
+                            icon = Icons.Rounded.Description,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = onViewFullDocument
                         )
                     }
                 }
@@ -519,6 +424,36 @@ fun DocumentQuickViewDialog(
 }
 
 @Composable
+private fun QuickActionGlassPill(
+    icon: ImageVector,
+    label: String,
+    tint: Color? = null,
+    onClick: () -> Unit
+) {
+    val colors = LocalDLockerColors.current
+    val resolvedTint = tint ?: colors.textSecondary
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(colors.surfaceElevated.copy(alpha = if (colors.isLight) 0.92f else 0.78f))
+            .border(1.dp, colors.glassBorder.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, contentDescription = label, tint = resolvedTint, modifier = Modifier.size(13.dp))
+        Spacer(Modifier.width(5.dp))
+        Text(
+            text = label,
+            color = if (tint != null) tint else colors.textPrimary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
 private fun QuickViewFieldTile(
     label: String,
     value: String,
@@ -531,47 +466,43 @@ private fun QuickViewFieldTile(
     Box(
         modifier = modifier
             .clip(shape)
-            .background(colors.surfaceElevated.copy(alpha = if (colors.isLight) 0.92f else 0.78f))
+            .background(colors.surfaceElevated.copy(alpha = if (colors.isLight) 0.94f else 0.82f))
             .border(1.dp, colors.glassBorder.copy(alpha = 0.35f), shape)
             .clickable(onClick = onCopy)
-            .padding(horizontal = 10.dp, vertical = 10.dp)
+            .padding(horizontal = 12.dp, vertical = 11.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .width(3.dp)
-                    .height(30.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(accentBarColor)
-            )
-            Spacer(Modifier.width(9.dp))
-            Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    text = label.uppercase(),
+                    text = label,
                     color = colors.textSecondary,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.7.sp,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = value,
-                    style = MonoTextStyle,
-                    color = colors.textPrimary,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    imageVector = Icons.Rounded.ContentCopy,
+                    contentDescription = "Copy $label",
+                    tint = accentBarColor.copy(alpha = 0.85f),
+                    modifier = Modifier.size(14.dp)
                 )
             }
-            Spacer(Modifier.width(4.dp))
-            Icon(
-                imageVector = Icons.Rounded.ContentCopy,
-                contentDescription = "Copy $label",
-                tint = accentBarColor.copy(alpha = 0.85f),
-                modifier = Modifier.size(14.dp)
+            Spacer(Modifier.height(5.dp))
+            Text(
+                text = value,
+                style = MonoTextStyle,
+                color = colors.textPrimary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -641,13 +572,17 @@ private fun CardActionPill(
  * - Automatically scans the file offline with inbuilt `llamaindex/OCRia-nano` to extract all details.
  * - Full manual field creation, editing, and removal before encrypting & saving in original format.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun UploadWithQuickViewDialog(
     uri: Uri,
     defaultCreateQuickView: Boolean,
+    availableTags: List<TagWithCount> = emptyList(),
+    initialSelectedTagIds: Set<Long> = emptySet(),
+    onQuickCreateTag: ((String) -> Unit)? = null,
     previewScan: suspend (Uri) -> Result<Triple<String, Long, DocumentQuickViewCard>>,
     onDismiss: () -> Unit,
-    onConfirmUpload: (displayName: String?, quickViewCard: DocumentQuickViewCard?) -> Unit
+    onConfirmUpload: (displayName: String?, quickViewCard: DocumentQuickViewCard?, tagIds: Set<Long>) -> Unit
 ) {
     val colors = LocalDLockerColors.current
     val scope = rememberCoroutineScope()
@@ -656,6 +591,9 @@ fun UploadWithQuickViewDialog(
     var isScanning by remember { mutableStateOf(true) }
     var fileName by remember { mutableStateOf("Selected Document") }
     var customDisplayName by remember { mutableStateOf("") }
+    var selectedTagIds by remember(uri, initialSelectedTagIds) { mutableStateOf(initialSelectedTagIds) }
+    var showInlineNewTag by remember { mutableStateOf(false) }
+    var inlineTagName by remember { mutableStateOf("") }
     var fileSizeBytes by remember { mutableStateOf(0L) }
     var cardTitle by remember { mutableStateOf("") }
     var cardSubtitle by remember { mutableStateOf("Scanned by OCRia-nano-1.5") }
@@ -764,6 +702,98 @@ fun UploadWithQuickViewDialog(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+
+                    // Tag Selector Chips (Files appear inside each selected Tag's individual folder!)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(colors.surfaceElevated.copy(alpha = 0.65f))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "TAGS (VISIBLE IN TAG FOLDERS)",
+                                color = colors.accent,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.8.sp
+                            )
+                            if (onQuickCreateTag != null) {
+                                TextButton(
+                                    onClick = { showInlineNewTag = !showInlineNewTag },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Add, null, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(2.dp))
+                                    Text("New Tag", fontSize = 11.sp)
+                                }
+                            }
+                        }
+                        if (showInlineNewTag && onQuickCreateTag != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = inlineTagName,
+                                    onValueChange = { inlineTagName = it },
+                                    label = { Text("New Tag Name") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Button(
+                                    onClick = {
+                                        val trimmed = inlineTagName.trim()
+                                        if (trimmed.isNotEmpty()) {
+                                            onQuickCreateTag(trimmed)
+                                            inlineTagName = ""
+                                            showInlineNewTag = false
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                                ) { Text("Add", fontSize = 11.sp) }
+                            }
+                        }
+                        if (availableTags.isEmpty()) {
+                            Text(
+                                text = "No tags yet. Tap + New Tag to create one.",
+                                color = colors.textSecondary,
+                                fontSize = 11.sp
+                            )
+                        } else {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                availableTags.forEach { tag ->
+                                    val selected = tag.id in selectedTagIds
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = {
+                                            selectedTagIds = if (selected) selectedTagIds - tag.id
+                                            else selectedTagIds + tag.id
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = iconForFolderName(tag.iconName),
+                                                contentDescription = null,
+                                                tint = parseHexColor(tag.colorHex, colors.accent),
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        },
+                                        label = { Text(tag.name, fontSize = 11.sp) }
+                                    )
+                                }
+                            }
+                        }
+                    }
 
                     Row(
                         modifier = Modifier
@@ -947,7 +977,7 @@ fun UploadWithQuickViewDialog(
                             } else {
                                 null
                             }
-                            onConfirmUpload(cleanAlias, card)
+                            onConfirmUpload(cleanAlias, card, selectedTagIds)
                         },
                         colors = ButtonDefaults.buttonColors(
                             containerColor = colors.syncButtonBg,
@@ -1470,7 +1500,10 @@ fun MoveDocumentDialog(
                                         fontSize = 14.sp
                                     )
                                     Text(
-                                        text = if (folder.storageMode == "LOCAL_ONLY") "Local-Only" else "Synced Folder",
+                                        text = buildString {
+                                            if (folder.isTagFolder) append("Tag Folder • ")
+                                            append(if (folder.storageMode == "LOCAL_ONLY") "Local-Only" else "Synced Folder")
+                                        },
                                         color = colors.textSecondary,
                                         fontSize = 11.sp
                                     )
@@ -1681,20 +1714,25 @@ private fun HomeToggleLine(label: String, checked: Boolean, onCheckedChange: (Bo
 }
 
 /**
- * Edit any Home Folder's name, icon, and accent color.
+ * Edit ANY folder's (root folder, tag folder, or nested subfolder) name, icon, and accent color.
  */
 @Composable
 fun EditFolderAppearanceDialog(
-    folder: FolderWithCount,
+    initialName: String,
+    initialIconName: String,
+    initialColorHex: String,
+    dialogTitle: String = "Edit Folder",
+    nameLabel: String = "Folder Name",
     onDismiss: () -> Unit,
     onSave: (newName: String, iconName: String, accentColorHex: String) -> Unit
 ) {
-    var name by remember(folder.id) { mutableStateOf(folder.name) }
-    var selectedIcon by remember(folder.id) { mutableStateOf(folder.iconName) }
-    var selectedColor by remember(folder.id) { mutableStateOf(folder.accentColorHex) }
+    var name by remember(initialName) { mutableStateOf(initialName) }
+    var selectedIcon by remember(initialIconName) { mutableStateOf(initialIconName) }
+    var selectedColor by remember(initialColorHex) { mutableStateOf(initialColorHex) }
 
     val iconChoices = listOf(
         "folder" to "Folder",
+        "label" to "Tag",
         "directions_car" to "Vehicle",
         "badge" to "ID",
         "account_balance" to "Finance",
@@ -1705,16 +1743,115 @@ fun EditFolderAppearanceDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Customize Folder", fontWeight = FontWeight.Bold) },
+        title = { Text(dialogTitle, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Folder Name") },
+                    label = { Text(nameLabel) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                Text("Icon", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    iconChoices.take(4).forEach { (key, label) ->
+                        FilterChip(
+                            selected = selectedIcon == key,
+                            onClick = { selectedIcon = key },
+                            label = { Text(label, fontSize = 11.sp) }
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    iconChoices.drop(4).forEach { (key, label) ->
+                        FilterChip(
+                            selected = selectedIcon == key,
+                            onClick = { selectedIcon = key },
+                            label = { Text(label, fontSize = 11.sp) }
+                        )
+                    }
+                }
+                Text("Accent Color", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    colorChoices.forEach { hex ->
+                        val c = parseHexColor(hex)
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(c)
+                                .border(
+                                    width = if (selectedColor.equals(hex, ignoreCase = true)) 2.5.dp else 1.dp,
+                                    color = if (selectedColor.equals(hex, ignoreCase = true)) Color.White else Color.Transparent,
+                                    shape = CircleShape
+                                )
+                                .clickable { selectedColor = hex }
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = {
+                if (name.isNotBlank()) onSave(name.trim(), selectedIcon, selectedColor)
+            }) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+/**
+ * Create a new Tag (automatically creates its own individual folder locally and in Google Drive).
+ */
+@Composable
+fun CreateTagDialog(
+    onDismiss: () -> Unit,
+    onCreate: (name: String, iconName: String, colorHex: String, storageMode: StorageMode) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var selectedIcon by remember { mutableStateOf("label") }
+    var selectedColor by remember { mutableStateOf("#00E5FF") }
+    var storageMode by remember { mutableStateOf(StorageMode.SERVER_ONLY) }
+
+    val iconChoices = listOf(
+        "label" to "Tag",
+        "directions_car" to "Vehicle",
+        "badge" to "ID",
+        "account_balance" to "Finance",
+        "home" to "Home",
+        "medical_services" to "Health"
+    )
+    val colorChoices = listOf("#00E5FF", "#0EA5E9", "#6366F1", "#10B981", "#F59E0B", "#EC4899", "#A855F7")
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Create New Tag & Folder", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Every tag gets its own individual folder. Any file tagged with it will appear inside this tag folder.",
+                    fontSize = 12.sp
+                )
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Tag Name (e.g. Medical, Warranty, Travel)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text("Storage Mode", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StorageMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = storageMode == mode,
+                            onClick = { storageMode = mode },
+                            label = { Text(mode.label, fontSize = 11.sp) }
+                        )
+                    }
+                }
                 Text("Icon", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     iconChoices.take(3).forEach { (key, label) ->
@@ -1756,13 +1893,178 @@ fun EditFolderAppearanceDialog(
         },
         confirmButton = {
             Button(onClick = {
-                if (name.isNotBlank()) onSave(name.trim(), selectedIcon, selectedColor)
-            }) { Text("Save") }
+                if (name.isNotBlank()) onCreate(name.trim(), selectedIcon, selectedColor, storageMode)
+            }) { Text("Create Tag") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }
         }
     )
+}
+
+/**
+ * Assign or remove Tags on any document so it automatically appears inside each selected Tag's folder.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ManageDocumentTagsDialog(
+    document: DocumentEntity,
+    allTags: List<TagWithCount>,
+    initialTagIds: Set<Long>,
+    onQuickCreateTag: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onSave: (Set<Long>) -> Unit
+) {
+    val colors = LocalDLockerColors.current
+    var selectedIds by remember(document.id, initialTagIds) { mutableStateOf(initialTagIds) }
+    var newTagName by remember { mutableStateOf("") }
+
+    val cardShape = RoundedCornerShape(24.dp)
+    val rimBrush = Brush.linearGradient(
+        listOf(colors.accent.copy(alpha = 0.75f), SemanticColors.EncryptedViolet.copy(alpha = 0.55f))
+    )
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+            shape = cardShape,
+            color = colors.surface,
+            border = BorderStroke(1.2.dp, rimBrush),
+            shadowElevation = 20.dp
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 18.dp, end = 12.dp, top = 16.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Label,
+                        contentDescription = null,
+                        tint = SemanticColors.EncryptedViolet,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Manage Document Tags",
+                            color = colors.textPrimary,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 16.sp
+                        )
+                        Text(
+                            text = document.effectiveDisplayName,
+                            color = colors.textSecondary,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = colors.textSecondary)
+                    }
+                }
+
+                HorizontalDivider(color = colors.glassBorder.copy(alpha = 0.3f))
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Select tags for this file. It will automatically appear inside every selected tag's folder.",
+                        color = colors.textSecondary,
+                        fontSize = 12.sp
+                    )
+                    if (allTags.isEmpty()) {
+                        Text(
+                            text = "No tags yet. Create one below.",
+                            color = colors.textSecondary,
+                            fontSize = 12.sp
+                        )
+                    } else {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            allTags.forEach { tag ->
+                                val isSelected = tag.id in selectedIds
+                                val tint = parseHexColor(tag.colorHex, colors.accent)
+                                FilterChip(
+                                    selected = isSelected,
+                                    onClick = {
+                                        selectedIds = if (isSelected) selectedIds - tag.id else selectedIds + tag.id
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = iconForFolderName(tag.iconName),
+                                            contentDescription = null,
+                                            tint = tint,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    },
+                                    label = { Text(tag.name, fontSize = 12.sp) }
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = newTagName,
+                            onValueChange = { newTagName = it },
+                            label = { Text("Create New Tag") },
+                            placeholder = { Text("e.g. Tax 2026") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = {
+                                val trimmed = newTagName.trim()
+                                if (trimmed.isNotEmpty()) {
+                                    onQuickCreateTag(trimmed)
+                                    newTagName = ""
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                        ) { Text("+ Add", fontSize = 12.sp) }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.navBarBg.copy(alpha = 0.7f))
+                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = onDismiss) { Text("Cancel") }
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = { onSave(selectedIds) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.syncButtonBg,
+                            contentColor = colors.syncButtonText
+                        )
+                    ) { Text("Save Tags") }
+                }
+            }
+        }
+    }
 }
 
 /**

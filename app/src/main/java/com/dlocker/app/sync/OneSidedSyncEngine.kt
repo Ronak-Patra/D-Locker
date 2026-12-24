@@ -3,6 +3,7 @@ package com.dlocker.app.sync
 import android.os.Build
 import com.dlocker.app.data.db.DLockerDatabase
 import com.dlocker.app.data.db.DocumentEntity
+import com.dlocker.app.data.db.FolderEntity
 import com.dlocker.app.data.model.StorageMode
 import com.dlocker.app.data.model.SyncState
 import com.dlocker.app.data.prefs.UserPreferencesRepository
@@ -10,6 +11,8 @@ import com.dlocker.app.data.storage.SafStorageManager
 import com.dlocker.app.security.DlocCryptoEngine
 import com.dlocker.app.security.EncryptionPolicy
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.ByteArrayInputStream
 
 data class SyncSummary(
@@ -21,16 +24,14 @@ data class SyncSummary(
 )
 
 /**
- * Server-Master One-Sided Sync Engine strictly using ONE canonical `D-Locker` folder on Google Drive:
+ * Automatic Server-Master One-Sided Sync Engine mirroring your exact folder & tag-folder
+ * hierarchy inside ONE single canonical `My Drive / D-Locker/` root folder:
  *
- * 1. Resolves the single canonical `D-Locker` folder via [GoogleDriveApiClient.findOrCreateCanonicalDLockerFolder].
- *    No matter how many devices or users sign into the same Google account, ONLY that ONE
- *    `D-Locker` folder is ever created or used, and ALL `.dloc` files are saved directly inside it.
- * 2. Pending Upload Queue: uploads mandatory encrypted `.dloc` files directly into `D-Locker`;
- *    protects against overwrites with `(Conflict - <Device>).ext.dloc`.
- * 3. Initial/Full Sync + One-Way Delta Pull (`changes.list`): discovers any `.dloc` files
- *    uploaded from other phones inside that single `D-Locker` folder and mirrors updates down.
- * 4. Local-Only folders are strictly excluded and never uploaded to Drive.
+ * - Saving a PDF in folder `vijay` automatically uploads it into `My Drive / D-Locker / vijay/`.
+ * - Nested subfolders (e.g. `vijay / bike1`) mirror as `My Drive / D-Locker / vijay / bike1/`.
+ * - Saving a file in a Tag folder (e.g. `Vehicles`) mirrors into `My Drive / D-Locker / Vehicles/`.
+ * - Moving a document or renaming a folder mirrors cleanly to Google Drive too.
+ * - Protected by a coroutine Mutex so concurrent automatic uploads never collide or duplicate folders.
  */
 class OneSidedSyncEngine(
     private val db: DLockerDatabase,
@@ -39,179 +40,166 @@ class OneSidedSyncEngine(
     private val safStorage: SafStorageManager,
     private val cryptoEngine: DlocCryptoEngine
 ) {
+    private val syncMutex = Mutex()
 
-    suspend fun runFullOneSidedSync(accessToken: String): SyncSummary {
+    suspend fun runFullOneSidedSync(accessToken: String): SyncSummary = syncMutex.withLock {
         val prefs = prefsRepo.preferencesFlow.first()
         if (prefs.syncPaused) {
-            return SyncSummary(errorMessage = "Sync is paused in Settings.")
+            return@withLock SyncSummary(errorMessage = "Sync is paused in Settings.")
         }
 
-        // Always resolve the SINGLE canonical `D-Locker` folder (never creates duplicates)
+        // 1. Always resolve the SINGLE canonical root `My Drive / D-Locker` folder
         val canonicalFolder = driveClient.findOrCreateCanonicalDLockerFolder(accessToken)
-        val canonicalFolderId = canonicalFolder.id
-        if (prefs.driveRootFolderId != canonicalFolderId) {
-            prefsRepo.setDriveRootFolderId(canonicalFolderId)
+        val canonicalRootId = canonicalFolder.id
+        if (prefs.driveRootFolderId != canonicalRootId) {
+            prefsRepo.setDriveRootFolderId(canonicalRootId)
         }
 
         var uploaded = 0
         var conflicts = 0
 
-        // Phase 1: Drain Pending Upload Queue -> ALL files saved directly in single `D-Locker` folder
+        // 2. Drain Pending Sync Queue (UPLOAD, MOVE, RENAME_FOLDER)
         val pending = db.syncQueueDao().getAllPending()
         for (item in pending) {
-            if (item.entityType == "DOCUMENT" && item.operation == "UPLOAD") {
-                val doc = db.documentDao().getById(item.entityId)
-                if (doc == null) {
-                    db.syncQueueDao().deleteById(item.queueId)
-                    continue
-                }
-                val folder = db.folderDao().getFolderById(doc.folderId) ?: continue
-                if (folder.storageMode == StorageMode.LOCAL_ONLY.name) {
-                    db.syncQueueDao().deleteById(item.queueId)
-                    continue
-                }
-
-                try {
-                    val sourceUri = item.stagingUri ?: doc.localSafUri
-                    val rawDlocBytes = sourceUri?.let { uri ->
-                        safStorage.openRawInputStream(uri)?.use { it.readBytes() }
-                    } ?: continue
-
-                    // Mandatory `.dloc` encryption before leaving device
-                    val uploadBytes = if (cryptoEngine.hasDlocMagicHeader(rawDlocBytes)) {
-                        rawDlocBytes
-                    } else {
-                        cryptoEngine.encryptBytes(rawDlocBytes)
+            when {
+                item.entityType == "DOCUMENT" && item.operation == "UPLOAD" -> {
+                    val doc = db.documentDao().getById(item.entityId)
+                    if (doc == null || doc.isDeleted) {
+                        db.syncQueueDao().deleteById(item.queueId)
+                        continue
+                    }
+                    val folder = db.folderDao().getFolderById(doc.folderId) ?: continue
+                    if (folder.storageMode == StorageMode.LOCAL_ONLY.name) {
+                        db.syncQueueDao().deleteById(item.queueId)
+                        continue
                     }
 
-                    var targetName = EncryptionPolicy.toStoredFileName(doc.fileName, encrypted = true)
-                    var targetExistingId = doc.driveFileId
-                    var isConflict = false
-
-                    if (!doc.driveFileId.isNullOrBlank() && doc.md5Checksum.isNotBlank()) {
-                        val remoteMeta = runCatching {
-                            driveClient.getFileMetadata(accessToken, doc.driveFileId)
-                        }.getOrNull()
-                        if (remoteMeta != null &&
-                            !remoteMeta.md5Checksum.isNullOrBlank() &&
-                            remoteMeta.md5Checksum != doc.md5Checksum
-                        ) {
-                            isConflict = true
-                            conflicts++
-                            targetExistingId = null
-                            val base = doc.fileName.substringBeforeLast('.', doc.fileName)
-                            val ext = EncryptionPolicy.extractOriginalExtension(doc.fileName)
-                            val device = Build.MODEL.replace(Regex("[^A-Za-z0-9]"), "").take(12)
-                            val conflictOriginal = if (ext.isNotEmpty()) {
-                                "$base (Conflict - $device).$ext"
-                            } else {
-                                "$base (Conflict - $device)"
-                            }
-                            targetName = EncryptionPolicy.toStoredFileName(conflictOriginal, encrypted = true)
-                        }
-                    }
-
-                    // Upload directly into the SINGLE `D-Locker` Drive folder
-                    val remote = driveClient.uploadEncryptedDlocFile(
-                        accessToken = accessToken,
-                        dlocFileName = targetName,
-                        canonicalDLockerFolderId = canonicalFolderId,
-                        encryptedDlocBytes = uploadBytes,
-                        existingDriveFileId = targetExistingId
-                    )
-
-                    if (!doc.isOfflinePinned && item.stagingUri != null) {
-                        safStorage.deleteLocalFile(item.stagingUri)
-                    }
-
-                    db.documentDao().update(
-                        doc.copy(
-                            driveFileId = if (isConflict) doc.driveFileId else remote.id,
-                            conflictRemoteDriveId = if (isConflict) remote.id else null,
-                            md5Checksum = remote.md5Checksum ?: doc.md5Checksum,
-                            syncState = if (isConflict) SyncState.CONFLICT.name else SyncState.SYNCED.name,
-                            localSafUri = if (doc.isOfflinePinned) doc.localSafUri else null,
-                            modifiedAt = System.currentTimeMillis()
+                    try {
+                        // Mirror exact folder/subfolder hierarchy inside `My Drive / D-Locker / ...`
+                        val targetDriveFolderId = ensureDriveFolderHierarchy(
+                            accessToken = accessToken,
+                            canonicalRootId = canonicalRootId,
+                            folder = folder
                         )
-                    )
-                    db.syncQueueDao().deleteById(item.queueId)
-                    uploaded++
-                } catch (e: Exception) {
-                    db.syncQueueDao().update(
-                        item.copy(retryCount = item.retryCount + 1, lastError = e.message)
-                    )
-                }
-            }
-        }
 
-        // Phase 2: One-Way Mirror Pull from the SINGLE `D-Locker` folder (captures multi-device uploads)
-        var pulled = 0
-        val remoteFilesInDLocker = driveClient.listFilesInCanonicalFolder(accessToken, canonicalFolderId)
-        val defaultFolderId = db.folderDao().observeAllActiveFolders().first().firstOrNull()?.id
+                        val sourceUri = item.stagingUri ?: doc.localSafUri
+                        val rawDlocBytes = sourceUri?.let { uri ->
+                            safStorage.openRawInputStream(uri)?.use { it.readBytes() }
+                        } ?: continue
 
-        for (remoteFile in remoteFilesInDLocker) {
-            if (!EncryptionPolicy.isDlocFileName(remoteFile.name)) continue
-            if (remoteFile.name.startsWith(".")) continue // skip hidden metadata blobs
-
-            val existingDoc = db.documentDao().getByDriveFileId(remoteFile.id)
-            val cleanName = EncryptionPolicy.stripDlocSuffix(remoteFile.name)
-
-            if (existingDoc == null && defaultFolderId != null) {
-                // New file uploaded by another phone into `D-Locker` -> register in local index (Server-Only by default)
-                db.documentDao().insert(
-                    DocumentEntity(
-                        folderId = defaultFolderId,
-                        driveFileId = remoteFile.id,
-                        fileName = cleanName,
-                        mimeType = guessMimeFromFileName(cleanName),
-                        fileSizeBytes = remoteFile.size?.toLongOrNull() ?: 0L,
-                        md5Checksum = remoteFile.md5Checksum.orEmpty(),
-                        localSafUri = null,
-                        isOfflinePinned = false,
-                        isLocalEncrypted = true,
-                        syncState = SyncState.SYNCED.name,
-                        modifiedAt = System.currentTimeMillis()
-                    )
-                )
-                pulled++
-            } else if (existingDoc != null) {
-                val md5Changed = !remoteFile.md5Checksum.isNullOrBlank() &&
-                    remoteFile.md5Checksum != existingDoc.md5Checksum
-                val nameChanged = cleanName != existingDoc.fileName
-
-                if (md5Changed || nameChanged) {
-                    val updated = existingDoc.copy(
-                        fileName = cleanName,
-                        md5Checksum = remoteFile.md5Checksum ?: existingDoc.md5Checksum,
-                        fileSizeBytes = remoteFile.size?.toLongOrNull() ?: existingDoc.fileSizeBytes,
-                        syncState = SyncState.SYNCED.name,
-                        modifiedAt = System.currentTimeMillis()
-                    )
-                    if (existingDoc.isOfflinePinned && md5Changed) {
-                        val dlocBytes = driveClient.downloadFileBytes(accessToken, remoteFile.id)
-                        val folder = db.folderDao().getFolderById(existingDoc.folderId)
-                        if (folder != null) {
-                            val stored = safStorage.writeDocumentFile(
-                                safTreeUriString = prefs.safTreeUri,
-                                folderPathSegments = listOf(GoogleDriveApiClient.ROOT_FOLDER_NAME),
-                                originalFileName = cleanName,
-                                mimeType = existingDoc.mimeType,
-                                sourceStream = ByteArrayInputStream(dlocBytes),
-                                encrypt = false
-                            )
-                            db.documentDao().update(updated.copy(localSafUri = stored.uriString))
+                        val uploadBytes = if (cryptoEngine.hasDlocMagicHeader(rawDlocBytes)) {
+                            rawDlocBytes
                         } else {
-                            db.documentDao().update(updated)
+                            cryptoEngine.encryptBytes(rawDlocBytes)
                         }
-                    } else {
-                        db.documentDao().update(updated)
+
+                        var targetName = EncryptionPolicy.toStoredFileName(doc.fileName, encrypted = true)
+                        var targetExistingId = doc.driveFileId
+                        var isConflict = false
+
+                        if (!doc.driveFileId.isNullOrBlank() && doc.md5Checksum.isNotBlank()) {
+                            val remoteMeta = runCatching {
+                                driveClient.getFileMetadata(accessToken, doc.driveFileId)
+                            }.getOrNull()
+                            if (remoteMeta != null &&
+                                !remoteMeta.md5Checksum.isNullOrBlank() &&
+                                remoteMeta.md5Checksum != doc.md5Checksum
+                            ) {
+                                isConflict = true
+                                conflicts++
+                                targetExistingId = null
+                                val base = doc.fileName.substringBeforeLast('.', doc.fileName)
+                                val ext = EncryptionPolicy.extractOriginalExtension(doc.fileName)
+                                val device = Build.MODEL.replace(Regex("[^A-Za-z0-9]"), "").take(12)
+                                val conflictOriginal = if (ext.isNotEmpty()) {
+                                    "$base (Conflict - $device).$ext"
+                                } else {
+                                    "$base (Conflict - $device)"
+                                }
+                                targetName = EncryptionPolicy.toStoredFileName(conflictOriginal, encrypted = true)
+                            }
+                        }
+
+                        val remote = driveClient.uploadEncryptedDlocFile(
+                            accessToken = accessToken,
+                            dlocFileName = targetName,
+                            canonicalDLockerFolderId = targetDriveFolderId,
+                            encryptedDlocBytes = uploadBytes,
+                            existingDriveFileId = targetExistingId
+                        )
+
+                        if (!doc.isOfflinePinned && item.stagingUri != null) {
+                            safStorage.deleteLocalFile(item.stagingUri)
+                        }
+
+                        db.documentDao().update(
+                            doc.copy(
+                                driveFileId = if (isConflict) doc.driveFileId else remote.id,
+                                conflictRemoteDriveId = if (isConflict) remote.id else null,
+                                md5Checksum = remote.md5Checksum ?: doc.md5Checksum,
+                                syncState = if (isConflict) SyncState.CONFLICT.name else SyncState.SYNCED.name,
+                                localSafUri = if (doc.isOfflinePinned) doc.localSafUri else null,
+                                modifiedAt = System.currentTimeMillis()
+                            )
+                        )
+                        db.syncQueueDao().deleteById(item.queueId)
+                        uploaded++
+                    } catch (e: Exception) {
+                        db.syncQueueDao().update(
+                            item.copy(retryCount = item.retryCount + 1, lastError = e.message)
+                        )
                     }
-                    pulled++
                 }
+
+                item.entityType == "DOCUMENT" && item.operation == "MOVE" -> {
+                    val doc = db.documentDao().getById(item.entityId)
+                    if (doc == null || doc.driveFileId.isNullOrBlank()) {
+                        db.syncQueueDao().deleteById(item.queueId)
+                        continue
+                    }
+                    val folder = db.folderDao().getFolderById(doc.folderId)
+                    if (folder == null || folder.storageMode == StorageMode.LOCAL_ONLY.name) {
+                        db.syncQueueDao().deleteById(item.queueId)
+                        continue
+                    }
+                    try {
+                        val targetDriveFolderId = ensureDriveFolderHierarchy(accessToken, canonicalRootId, folder)
+                        driveClient.moveFileToFolder(accessToken, doc.driveFileId, targetDriveFolderId)
+                        db.syncQueueDao().deleteById(item.queueId)
+                        uploaded++
+                    } catch (e: Exception) {
+                        db.syncQueueDao().update(item.copy(retryCount = item.retryCount + 1, lastError = e.message))
+                    }
+                }
+
+                item.entityType == "FOLDER" && item.operation == "RENAME_FOLDER" -> {
+                    val folder = db.folderDao().getFolderById(item.entityId)
+                    if (folder == null || folder.driveFolderId.isNullOrBlank()) {
+                        db.syncQueueDao().deleteById(item.queueId)
+                        continue
+                    }
+                    try {
+                        driveClient.renameFileOrFolder(accessToken, folder.driveFolderId, folder.name)
+                        db.syncQueueDao().deleteById(item.queueId)
+                    } catch (e: Exception) {
+                        db.syncQueueDao().update(item.copy(retryCount = item.retryCount + 1, lastError = e.message))
+                    }
+                }
+
+                else -> db.syncQueueDao().deleteById(item.queueId)
             }
         }
 
-        // Phase 3: Advance Drive `changes.list` pageToken for deletions / incremental sync
+        // 3. Recursive One-Way Mirror Pull from `My Drive / D-Locker / ...`
+        var pulled = pullFolderTreeRecursively(
+            accessToken = accessToken,
+            driveFolderId = canonicalRootId,
+            localParentFolderId = null,
+            safTreeUri = prefs.safTreeUri,
+            depth = 0
+        )
+
+        // 4. Advance Drive `changes.list` pageToken for deletions
         val pageToken = prefs.driveSavedPageToken
         if (pageToken.isNullOrBlank()) {
             val startToken = driveClient.getStartPageToken(accessToken)
@@ -239,12 +227,163 @@ class OneSidedSyncEngine(
         }
 
         prefsRepo.setLastSyncTime(System.currentTimeMillis())
-        return SyncSummary(
+        SyncSummary(
             uploadedCount = uploaded,
             pulledChangesCount = pulled,
             conflictsDetected = conflicts,
-            canonicalFolderId = canonicalFolderId
+            canonicalFolderId = canonicalRootId
         )
+    }
+
+    /**
+     * Resolves or creates the exact matching Drive folder path inside `My Drive / D-Locker / ...`
+     * (e.g., `My Drive / D-Locker / vijay / bike1`), caching `driveFolderId` on each FolderEntity.
+     */
+    private suspend fun ensureDriveFolderHierarchy(
+        accessToken: String,
+        canonicalRootId: String,
+        folder: FolderEntity
+    ): String {
+        if (!folder.driveFolderId.isNullOrBlank()) {
+            return folder.driveFolderId
+        }
+        val parentDriveId = if (folder.parentId != null) {
+            val parent = db.folderDao().getFolderById(folder.parentId)
+            if (parent != null) {
+                ensureDriveFolderHierarchy(accessToken, canonicalRootId, parent)
+            } else {
+                canonicalRootId
+            }
+        } else {
+            canonicalRootId
+        }
+        val remoteFolder = driveClient.findOrCreateSubfolder(
+            accessToken = accessToken,
+            folderName = folder.name,
+            parentDriveFolderId = parentDriveId
+        )
+        db.folderDao().update(folder.copy(driveFolderId = remoteFolder.id))
+        return remoteFolder.id
+    }
+
+    private suspend fun pullFolderTreeRecursively(
+        accessToken: String,
+        driveFolderId: String,
+        localParentFolderId: Long?,
+        safTreeUri: String?,
+        depth: Int
+    ): Int {
+        if (depth > 8) return 0
+        var pulled = 0
+        val children = driveClient.listChildrenInFolder(accessToken, driveFolderId)
+        val fallbackFolderId = localParentFolderId
+            ?: db.folderDao().observeAllActiveFolders().first().firstOrNull()?.id
+
+        for (child in children) {
+            if (child.mimeType == GoogleDriveApiClient.FOLDER_MIME) {
+                if (child.name.startsWith(".")) continue
+                val existingLocal = db.folderDao().getFolderByDriveId(child.id)
+                    ?: if (localParentFolderId == null) {
+                        db.folderDao().findRootFolderByName(child.name)
+                    } else {
+                        db.folderDao().findChildFolderByName(child.name, localParentFolderId)
+                    }
+
+                val localFolderId = if (existingLocal != null) {
+                    if (existingLocal.driveFolderId != child.id || existingLocal.name != child.name) {
+                        db.folderDao().update(
+                            existingLocal.copy(
+                                driveFolderId = child.id,
+                                name = child.name,
+                                updatedAt = System.currentTimeMillis()
+                            )
+                        )
+                    }
+                    existingLocal.id
+                } else {
+                    db.folderDao().insert(
+                        FolderEntity(
+                            parentId = localParentFolderId,
+                            driveFolderId = child.id,
+                            name = child.name,
+                            storageMode = StorageMode.SERVER_ONLY.name,
+                            localEncryptionEnabled = true,
+                            isTagFolder = false
+                        )
+                    )
+                }
+
+                pulled += pullFolderTreeRecursively(
+                    accessToken = accessToken,
+                    driveFolderId = child.id,
+                    localParentFolderId = localFolderId,
+                    safTreeUri = safTreeUri,
+                    depth = depth + 1
+                )
+            } else {
+                if (!EncryptionPolicy.isDlocFileName(child.name) || child.name.startsWith(".")) continue
+                val existingDoc = db.documentDao().getByDriveFileId(child.id)
+                val cleanName = EncryptionPolicy.stripDlocSuffix(child.name)
+                val targetFolderId = localParentFolderId ?: fallbackFolderId ?: continue
+
+                if (existingDoc == null) {
+                    db.documentDao().insert(
+                        DocumentEntity(
+                            folderId = targetFolderId,
+                            driveFileId = child.id,
+                            fileName = cleanName,
+                            mimeType = guessMimeFromFileName(cleanName),
+                            fileSizeBytes = child.size?.toLongOrNull() ?: 0L,
+                            md5Checksum = child.md5Checksum.orEmpty(),
+                            localSafUri = null,
+                            isOfflinePinned = false,
+                            isLocalEncrypted = true,
+                            syncState = SyncState.SYNCED.name,
+                            modifiedAt = System.currentTimeMillis()
+                        )
+                    )
+                    pulled++
+                } else {
+                    val md5Changed = !child.md5Checksum.isNullOrBlank() &&
+                        child.md5Checksum != existingDoc.md5Checksum
+                    val nameChanged = cleanName != existingDoc.fileName
+                    val folderChanged = localParentFolderId != null && existingDoc.folderId != localParentFolderId
+
+                    if (md5Changed || nameChanged || folderChanged) {
+                        val updated = existingDoc.copy(
+                            folderId = localParentFolderId ?: existingDoc.folderId,
+                            fileName = cleanName,
+                            md5Checksum = child.md5Checksum ?: existingDoc.md5Checksum,
+                            fileSizeBytes = child.size?.toLongOrNull() ?: existingDoc.fileSizeBytes,
+                            syncState = SyncState.SYNCED.name,
+                            modifiedAt = System.currentTimeMillis()
+                        )
+                        if (existingDoc.isOfflinePinned && md5Changed) {
+                            val dlocBytes = driveClient.downloadFileBytes(accessToken, child.id)
+                            val folder = db.folderDao().getFolderById(updated.folderId)
+                            val segments = if (folder != null) {
+                                listOf(GoogleDriveApiClient.ROOT_FOLDER_NAME, folder.name)
+                            } else {
+                                listOf(GoogleDriveApiClient.ROOT_FOLDER_NAME)
+                            }
+                            val stored = safStorage.writeDocumentFile(
+                                safTreeUriString = safTreeUri,
+                                folderPathSegments = segments,
+                                originalFileName = cleanName,
+                                mimeType = existingDoc.mimeType,
+                                sourceStream = ByteArrayInputStream(dlocBytes),
+                                encrypt = false
+                            )
+                            db.documentDao().update(updated.copy(localSafUri = stored.uriString))
+                        } else {
+                            db.documentDao().update(updated)
+                        }
+                        pulled++
+                    }
+                }
+            }
+        }
+        return pulled
     }
 
     private fun guessMimeFromFileName(fileName: String): String {

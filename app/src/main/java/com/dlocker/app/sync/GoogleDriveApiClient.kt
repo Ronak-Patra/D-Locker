@@ -168,14 +168,91 @@ class GoogleDriveApiClient {
         httpClient.newCall(request).execute().use { it.isSuccessful }
     }
 
+    /**
+     * Finds or creates a deterministic subfolder inside [parentDriveFolderId] (e.g., `D-Locker/vijay`).
+     * Uses `orderBy=createdTime asc` so multiple devices always converge onto the single canonical subfolder.
+     */
+    suspend fun findOrCreateSubfolder(
+        accessToken: String,
+        folderName: String,
+        parentDriveFolderId: String
+    ): DriveFileMetadata = withContext(Dispatchers.IO) {
+        val cleanName = folderName.trim().ifBlank { "Vault" }
+        val escaped = cleanName.replace("\\", "\\\\").replace("'", "\\'")
+        val query = "name = '$escaped' and '$parentDriveFolderId' in parents and mimeType = '$FOLDER_MIME' and trashed = false"
+        val existing = searchFiles(accessToken, query, orderBy = "createdTime asc")
+        if (existing.isNotEmpty()) {
+            return@withContext pickCanonicalDLockerFolder(existing)
+        }
+        val created = createFolderInParent(accessToken, cleanName, parentDriveFolderId)
+        val verified = searchFiles(accessToken, query, orderBy = "createdTime asc")
+        if (verified.isNotEmpty()) pickCanonicalDLockerFolder(verified) else created
+    }
+
+    /**
+     * Lists all non-trashed children (both subfolders and files) directly inside [folderId].
+     */
+    suspend fun listChildrenInFolder(
+        accessToken: String,
+        folderId: String
+    ): List<DriveFileMetadata> = withContext(Dispatchers.IO) {
+        val query = "'$folderId' in parents and trashed = false"
+        searchFiles(accessToken, query, orderBy = "modifiedTime desc")
+    }
+
+    /**
+     * Renames a folder or file in Google Drive.
+     */
+    suspend fun renameFileOrFolder(
+        accessToken: String,
+        driveFileId: String,
+        newName: String
+    ): Boolean = withContext(Dispatchers.IO) {
+        val body = buildJsonObject { put("name", newName.trim()) }
+            .toString()
+            .toRequestBody(JSON_MEDIA)
+        val request = Request.Builder()
+            .url("$DRIVE_BASE/files/$driveFileId")
+            .header("Authorization", "Bearer $accessToken")
+            .patch(body)
+            .build()
+        httpClient.newCall(request).execute().use { it.isSuccessful }
+    }
+
+    /**
+     * Moves an existing Google Drive file into [newParentFolderId], removing its old parent(s).
+     */
+    suspend fun moveFileToFolder(
+        accessToken: String,
+        driveFileId: String,
+        newParentFolderId: String
+    ): Boolean = withContext(Dispatchers.IO) {
+        val meta = runCatching { getFileMetadata(accessToken, driveFileId) }.getOrNull()
+        val oldParents = meta?.parents.orEmpty().filter { it != newParentFolderId }.joinToString(",")
+        val removePart = if (oldParents.isNotBlank()) "&removeParents=${URLEncoder.encode(oldParents, "UTF-8")}" else ""
+        val url = "$DRIVE_BASE/files/$driveFileId?addParents=${URLEncoder.encode(newParentFolderId, "UTF-8")}$removePart"
+        val request = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $accessToken")
+            .patch("{}".toRequestBody(JSON_MEDIA))
+            .build()
+        httpClient.newCall(request).execute().use { it.isSuccessful }
+    }
+
     private suspend fun createRootFolder(
         accessToken: String,
         name: String
+    ): DriveFileMetadata = createFolderInParent(accessToken, name, "root")
+
+    private suspend fun createFolderInParent(
+        accessToken: String,
+        name: String,
+        parentId: String
     ): DriveFileMetadata = withContext(Dispatchers.IO) {
         val payload = buildJsonObject {
             put("name", name)
             put("mimeType", FOLDER_MIME)
-            put("parents", buildJsonArray { add(JsonPrimitive("root")) })
+            put("parents", buildJsonArray { add(JsonPrimitive(parentId)) })
         }
         val request = Request.Builder()
             .url("$DRIVE_BASE/files?fields=id,name,mimeType,parents,createdTime,modifiedTime")

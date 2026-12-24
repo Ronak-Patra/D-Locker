@@ -1,6 +1,8 @@
 package com.dlocker.app
 
 import com.dlocker.app.data.db.DocumentEntity
+import com.dlocker.app.data.db.FolderEntity
+import com.dlocker.app.data.db.TagEntity
 import com.dlocker.app.data.model.DocumentQuickViewCard
 import com.dlocker.app.data.model.QuickMetadataField
 import com.dlocker.app.data.model.StorageMode
@@ -151,5 +153,34 @@ class DLockerCoreUnitTest {
 
         val resetDoc = doc.copy(displayName = null)
         assertEquals("Bike1_RC_Book.pdf", resetDoc.effectiveDisplayName)
+    }
+
+    @Test
+    fun tagAndFolderEntities_eachTagLinksToIndividualTagFolder() {
+        val tagFolder = FolderEntity(
+            id = 10L,
+            name = "Vehicles",
+            categoryType = "VEHICLE",
+            iconName = "directions_car",
+            accentColorHex = "#0EA5E9",
+            isTagFolder = true
+        )
+        val tag = TagEntity(
+            id = 1L,
+            name = "Vehicles",
+            colorHex = "#0EA5E9",
+            iconName = "directions_car",
+            folderId = tagFolder.id
+        )
+        assertTrue(tagFolder.isTagFolder)
+        assertEquals(tagFolder.id, tag.folderId)
+        assertEquals(tagFolder.name, tag.name)
+
+        val userFolder = FolderEntity(
+            id = 20L,
+            name = "vijay",
+            isTagFolder = false
+        )
+        assertFalse(userFolder.isTagFolder)
     }
 }

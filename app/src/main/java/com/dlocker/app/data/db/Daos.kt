@@ -14,10 +14,10 @@ interface FolderDao {
         """
         SELECT f.id, f.parent_id, f.drive_folder_id, f.name, f.category_type,
                f.icon_name, f.accent_color_hex, f.storage_mode,
-               f.local_encryption_enabled, f.is_quick_show, f.sort_order,
+               f.local_encryption_enabled, f.is_quick_show, f.sort_order, f.is_tag_folder,
                (SELECT COUNT(*) FROM documents d WHERE d.folder_id = f.id AND d.is_deleted = 0) AS document_count
         FROM folders f
-        WHERE f.parent_id IS NULL AND f.is_deleted = 0
+        WHERE f.parent_id IS NULL AND f.is_deleted = 0 AND f.is_tag_folder = 0
         ORDER BY f.sort_order ASC, f.id ASC
         """
     )
@@ -27,7 +27,7 @@ interface FolderDao {
         """
         SELECT f.id, f.parent_id, f.drive_folder_id, f.name, f.category_type,
                f.icon_name, f.accent_color_hex, f.storage_mode,
-               f.local_encryption_enabled, f.is_quick_show, f.sort_order,
+               f.local_encryption_enabled, f.is_quick_show, f.sort_order, f.is_tag_folder,
                (SELECT COUNT(*) FROM documents d WHERE d.folder_id = f.id AND d.is_deleted = 0) AS document_count
         FROM folders f
         WHERE f.parent_id = :parentId AND f.is_deleted = 0
@@ -36,8 +36,14 @@ interface FolderDao {
     )
     fun observeChildFolders(parentId: Long): Flow<List<FolderWithCount>>
 
-    @Query("SELECT * FROM folders WHERE parent_id IS NULL AND is_deleted = 0 ORDER BY sort_order ASC, id ASC")
+    @Query("SELECT * FROM folders WHERE parent_id IS NULL AND is_deleted = 0 AND is_tag_folder = 0 ORDER BY sort_order ASC, id ASC")
     suspend fun getRootFoldersOnce(): List<FolderEntity>
+
+    @Query("SELECT * FROM folders WHERE is_deleted = 0 AND name = :name AND parent_id IS NULL LIMIT 1")
+    suspend fun findRootFolderByName(name: String): FolderEntity?
+
+    @Query("SELECT * FROM folders WHERE is_deleted = 0 AND name = :name AND parent_id = :parentId LIMIT 1")
+    suspend fun findChildFolderByName(name: String, parentId: Long): FolderEntity?
 
     @Query("SELECT * FROM folders WHERE is_deleted = 0 ORDER BY name ASC")
     fun observeAllActiveFolders(): Flow<List<FolderEntity>>
@@ -83,6 +89,23 @@ interface FolderDao {
 interface DocumentDao {
     @Query("SELECT * FROM documents WHERE folder_id = :folderId AND is_deleted = 0 ORDER BY modified_at DESC")
     fun observeByFolder(folderId: Long): Flow<List<DocumentEntity>>
+
+    /**
+     * Observes all documents that belong directly to [folderId] OR are tagged with the tag
+     * backed by [folderId] — so any file tagged with e.g. `#Vehicles` immediately appears
+     * inside the `Vehicles` tag folder!
+     */
+    @Query(
+        """
+        SELECT DISTINCT d.* FROM documents d
+        LEFT JOIN document_tags dt ON d.id = dt.document_id
+        LEFT JOIN tags t ON dt.tag_id = t.id
+        WHERE d.is_deleted = 0
+          AND (d.folder_id = :folderId OR t.folder_id = :folderId)
+        ORDER BY d.modified_at DESC
+        """
+    )
+    fun observeByFolderOrLinkedTag(folderId: Long): Flow<List<DocumentEntity>>
 
     @Query("SELECT * FROM documents WHERE id = :id LIMIT 1")
     fun observeById(id: Long): Flow<DocumentEntity?>
@@ -179,20 +202,58 @@ interface DocumentDao {
 
 @Dao
 interface TagDao {
-    @Query("SELECT * FROM tags ORDER BY name ASC")
+    @Query("SELECT * FROM tags ORDER BY id ASC")
     fun observeAllTags(): Flow<List<TagEntity>>
+
+    @Query("SELECT * FROM tags ORDER BY id ASC")
+    suspend fun getAllTagsOnce(): List<TagEntity>
+
+    @Query(
+        """
+        SELECT t.id, t.name, t.color_hex, t.icon_name, t.folder_id,
+               (
+                 SELECT COUNT(DISTINCT d.id) FROM documents d
+                 LEFT JOIN document_tags dt ON d.id = dt.document_id
+                 WHERE d.is_deleted = 0
+                   AND (dt.tag_id = t.id OR (t.folder_id IS NOT NULL AND d.folder_id = t.folder_id))
+               ) AS document_count
+        FROM tags t
+        LEFT JOIN folders f ON t.folder_id = f.id
+        WHERE t.folder_id IS NULL OR f.is_deleted = 0
+        ORDER BY t.id ASC
+        """
+    )
+    fun observeTagsWithCounts(): Flow<List<TagWithCount>>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertTag(tag: TagEntity): Long
 
+    @Update
+    suspend fun updateTag(tag: TagEntity)
+
+    @Delete
+    suspend fun deleteTag(tag: TagEntity)
+
     @Query("SELECT * FROM tags WHERE name = :name LIMIT 1")
     suspend fun findByName(name: String): TagEntity?
+
+    @Query("SELECT * FROM tags WHERE id = :id LIMIT 1")
+    suspend fun findById(id: Long): TagEntity?
+
+    @Query("SELECT * FROM tags WHERE folder_id = :folderId LIMIT 1")
+    suspend fun findByFolderId(folderId: Long): TagEntity?
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun attachTag(crossRef: DocumentTagCrossRef)
 
     @Delete
     suspend fun detachTag(crossRef: DocumentTagCrossRef)
+
+    @Query("DELETE FROM document_tags WHERE document_id = :documentId")
+    suspend fun clearTagsForDocument(documentId: Long)
+
+    @Query("SELECT tag_id FROM document_tags WHERE document_id = :documentId")
+    suspend fun getTagIdsForDocumentOnce(documentId: Long): List<Long>
 
     @Query(
         """

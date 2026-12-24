@@ -16,6 +16,7 @@ import com.dlocker.app.data.db.FolderEntity
 import com.dlocker.app.data.db.FolderWithCount
 import com.dlocker.app.data.db.SyncQueueEntity
 import com.dlocker.app.data.db.TagEntity
+import com.dlocker.app.data.db.TagWithCount
 import com.dlocker.app.data.model.AppThemeId
 import com.dlocker.app.data.model.AutoLockDuration
 import com.dlocker.app.data.model.ContactsAndNotes
@@ -82,7 +83,13 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
     val trashDocs: StateFlow<List<DocumentEntity>> = repo.documentDao.observeTrashDocuments()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val trashFolders: StateFlow<List<FolderEntity>> = repo.folderDao.observeTrashFolders()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val allTags: StateFlow<List<TagEntity>> = repo.tagDao.observeAllTags()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val tagsWithCounts: StateFlow<List<TagWithCount>> = repo.tagDao.observeTagsWithCounts()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val driveTotalBytes: StateFlow<Long> = repo.documentDao.observeDriveTotalBytes()
@@ -220,6 +227,7 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
                 rawKey.fill(0)
                 _failedPinAttempts.value = 0
                 _isUnlocked.value = true
+                triggerAutoSyncInBackground()
             }.onFailure {
                 showMessage("Keystore unlock failed: ${it.message}")
             }
@@ -270,6 +278,7 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
                     derived.fill(0)
                     _failedPinAttempts.value = 0
                     _isUnlocked.value = true
+                    triggerAutoSyncInBackground()
                 } else {
                     derived.fill(0)
                     showMessage("Incorrect Master Passphrase.")
@@ -328,8 +337,9 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
 
     fun observeFolder(folderId: Long) = repo.folderDao.observeFolder(folderId)
     fun observeChildFolders(parentId: Long) = repo.folderDao.observeChildFolders(parentId)
-    fun observeFolderDocuments(folderId: Long) = repo.documentDao.observeByFolder(folderId)
+    fun observeFolderDocuments(folderId: Long) = repo.documentDao.observeByFolderOrLinkedTag(folderId)
     fun observeDocument(docId: Long) = repo.documentDao.observeById(docId)
+    fun observeDocumentTags(docId: Long) = repo.tagDao.observeTagsForDocument(docId)
     fun observeDocumentVersions(docId: Long) = repo.versionDao.observeVersions(docId)
 
     fun createFolder(
@@ -348,6 +358,7 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
                 iconName, accentColorHex, template, isQuickShow
             )
             showMessage("Created folder \"$name\"")
+            triggerAutoSyncInBackground()
         }
     }
 
@@ -355,6 +366,7 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repo.updateFolderAppearance(folderId, newName, iconName, accentColorHex)
             showMessage("Updated folder \"$newName\"")
+            triggerAutoSyncInBackground()
         }
     }
 
@@ -362,6 +374,61 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repo.deleteFolder(folderId)
             showMessage("Folder moved to Trash")
+        }
+    }
+
+    fun restoreFolder(folderId: Long) {
+        viewModelScope.launch {
+            repo.restoreFolder(folderId)
+            showMessage("Folder restored from Trash")
+        }
+    }
+
+    fun permanentlyDeleteFolder(folder: FolderEntity) {
+        viewModelScope.launch {
+            repo.permanentlyDeleteFolder(folder)
+            showMessage("Permanently deleted folder \"${folder.name}\"")
+        }
+    }
+
+    fun createTagWithFolder(
+        name: String,
+        iconName: String = "label",
+        colorHex: String = "#00E5FF",
+        storageMode: StorageMode = StorageMode.SERVER_ONLY
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                repo.createTagWithIndividualFolder(name, iconName, colorHex, storageMode)
+                showMessage("Created Tag #$name with its own folder")
+                triggerAutoSyncInBackground()
+            }.onFailure {
+                showMessage("Could not create tag: ${it.message}")
+            }
+        }
+    }
+
+    fun updateTag(tagId: Long, newName: String, iconName: String, colorHex: String) {
+        viewModelScope.launch {
+            repo.updateTagAndFolder(tagId, newName, iconName, colorHex)
+            showMessage("Updated Tag #$newName")
+            triggerAutoSyncInBackground()
+        }
+    }
+
+    fun deleteTag(tagId: Long) {
+        viewModelScope.launch {
+            repo.deleteTagAndFolder(tagId)
+            showMessage("Tag removed")
+        }
+    }
+
+    suspend fun getDocumentTagIds(docId: Long): Set<Long> = repo.getDocumentTagIds(docId)
+
+    fun setDocumentTags(docId: Long, tagIds: Set<Long>) {
+        viewModelScope.launch {
+            repo.setDocumentTags(docId, tagIds)
+            showMessage("Updated document tags (${tagIds.size})")
         }
     }
 
@@ -375,7 +442,10 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             runCatching {
                 val moved = repo.moveDocumentToFolder(docId, targetFolderId)
-                if (moved) showMessage("Moved to \"$targetFolderName\"")
+                if (moved) {
+                    showMessage("Moved to \"$targetFolderName\"")
+                    triggerAutoSyncInBackground()
+                }
             }.onFailure {
                 showMessage("Move failed: ${it.message}")
             }
@@ -416,7 +486,8 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
         uri: Uri,
         slotName: String? = null,
         displayName: String? = null,
-        quickViewCard: DocumentQuickViewCard? = null
+        quickViewCard: DocumentQuickViewCard? = null,
+        tagIds: Set<Long> = emptySet()
     ) {
         viewModelScope.launch {
             runCatching {
@@ -425,11 +496,13 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
                     sourceUri = uri,
                     slotName = slotName,
                     displayName = displayName,
-                    quickViewCard = quickViewCard
+                    quickViewCard = quickViewCard,
+                    tagIds = tagIds
                 )
                 val shownName = doc.effectiveDisplayName
                 val qvNote = if (quickViewCard != null) " + Quick View Card" else ""
                 showMessage("Saved \"$shownName\"$qvNote")
+                triggerAutoSyncInBackground()
             }.onFailure {
                 showMessage("Import failed: ${it.message}")
             }
@@ -524,6 +597,7 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
             runCatching {
                 repo.importDocumentFromUri(folderId, pdfUri, customFileName = fileName)
                 showMessage("Scanned & saved $fileName")
+                triggerAutoSyncInBackground()
             }.onFailure {
                 showMessage("Scan save failed: ${it.message}")
             }
@@ -548,6 +622,7 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
                     plaintextBytes = a4Bytes
                 )
                 showMessage("Created A4 ID Card PDF (${safeTitle}_A4.pdf)")
+                triggerAutoSyncInBackground()
             }.onFailure {
                 showMessage("A4 ID Card failed: ${it.message}")
             }
@@ -613,6 +688,7 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
             runCatching {
                 repo.replaceDocumentWithVersionHistory(docId, newUri)
                 showMessage("Document renewed — previous version archived in .archive/")
+                triggerAutoSyncInBackground()
             }.onFailure {
                 showMessage("Replace failed: ${it.message}")
             }
@@ -671,6 +747,35 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
      */
     fun getRuntimeOAuthSignatureInfo(): Pair<String, String> =
         container.googleAuthManager.getRuntimeAppSignatureInfo()
+
+    /**
+     * Automatically syncs all newly uploaded/moved files & folders to Google Drive in the background
+     * without requiring the user to tap Sync! Also schedules an immediate network-constrained
+     * WorkManager job so offline uploads sync automatically the moment connectivity returns.
+     */
+    fun triggerAutoSyncInBackground() {
+        viewModelScope.launch {
+            val prefs = preferences.value
+            if (prefs.syncPaused || prefs.driveAccountEmail.isNullOrBlank()) return@launch
+
+            // Always schedule an offline-resilient WorkManager backup job
+            DriveSyncWorker.enqueueImmediateSync(getApplication(), prefs.wifiOnlySync)
+
+            if (_isSyncing.value) return@launch
+            val token = container.googleAuthManager.tryGetSilentAccessToken() ?: return@launch
+            _isSyncing.value = true
+            try {
+                val summary = container.oneSidedSyncEngine.runFullOneSidedSync(token)
+                if (summary.errorMessage == null && (summary.uploadedCount > 0 || summary.pulledChangesCount > 0)) {
+                    showMessage("Auto-synced to Google Drive (${summary.uploadedCount} uploaded)")
+                }
+            } catch (_: Exception) {
+                // WorkManager immediate job will automatically retry once network/token settles
+            } finally {
+                _isSyncing.value = false
+            }
+        }
+    }
 
     fun initiateGoogleSignInAndSync(
         activity: Activity,

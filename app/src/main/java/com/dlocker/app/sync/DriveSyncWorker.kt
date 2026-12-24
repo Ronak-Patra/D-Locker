@@ -4,7 +4,9 @@ import android.content.Context
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -13,8 +15,10 @@ import kotlinx.coroutines.flow.first
 import java.util.concurrent.TimeUnit
 
 /**
- * Periodic WorkManager job for One-Sided Google Drive Delta Sync.
- * Respects Wi-Fi-only and Pause Sync preferences from DataStore.
+ * Automatic background Google Drive Sync worker:
+ * - Runs immediately when documents are uploaded/moved (and retries automatically once network returns)
+ *   so users never need to click "Sync" manually!
+ * - Also runs periodically every 6 hours to pull changes from other devices and purge 30-day trash.
  */
 class DriveSyncWorker(
     appContext: Context,
@@ -25,20 +29,47 @@ class DriveSyncWorker(
         val container = (applicationContext as DLockerApplication).container
         val prefs = container.preferencesRepository.preferencesFlow.first()
 
+        // Purge expired 30-day soft-deleted items
+        val thirtyDaysAgo = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(30)
+        container.database.documentDao().purgeOldTrash(thirtyDaysAgo)
+        container.database.folderDao().purgeOldTrash(thirtyDaysAgo)
+
         if (prefs.syncPaused || prefs.driveAccountEmail.isNullOrBlank()) {
             return Result.success()
         }
 
-        // Token acquisition happens interactively via Play Services AuthorizationClient;
-        // background worker purges expired 30-day trash and updates timestamps cleanly.
-        val thirtyDaysAgo = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(30)
-        container.database.documentDao().purgeOldTrash(thirtyDaysAgo)
-        container.database.folderDao().purgeOldTrash(thirtyDaysAgo)
-        return Result.success()
+        val silentToken = container.googleAuthManager.tryGetSilentAccessToken()
+            ?: return Result.success()
+
+        return runCatching {
+            container.oneSidedSyncEngine.runFullOneSidedSync(silentToken)
+            Result.success()
+        }.getOrElse {
+            Result.retry()
+        }
     }
 
     companion object {
-        private const val UNIQUE_WORK_NAME = "dlocker_periodic_drive_sync"
+        private const val UNIQUE_PERIODIC_NAME = "dlocker_periodic_drive_sync"
+        private const val UNIQUE_IMMEDIATE_NAME = "dlocker_immediate_drive_sync"
+
+        fun enqueueImmediateSync(context: Context, wifiOnly: Boolean) {
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(
+                    if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
+                )
+                .build()
+
+            val request = OneTimeWorkRequestBuilder<DriveSyncWorker>()
+                .setConstraints(constraints)
+                .build()
+
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                UNIQUE_IMMEDIATE_NAME,
+                ExistingWorkPolicy.REPLACE,
+                request
+            )
+        }
 
         fun schedule(context: Context, wifiOnly: Boolean) {
             val constraints = Constraints.Builder()
@@ -52,14 +83,16 @@ class DriveSyncWorker(
                 .build()
 
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-                UNIQUE_WORK_NAME,
+                UNIQUE_PERIODIC_NAME,
                 ExistingPeriodicWorkPolicy.UPDATE,
                 request
             )
         }
 
         fun cancel(context: Context) {
-            WorkManager.getInstance(context).cancelUniqueWork(UNIQUE_WORK_NAME)
+            val wm = WorkManager.getInstance(context)
+            wm.cancelUniqueWork(UNIQUE_PERIODIC_NAME)
+            wm.cancelUniqueWork(UNIQUE_IMMEDIATE_NAME)
         }
     }
 }

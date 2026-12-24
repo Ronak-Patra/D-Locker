@@ -5,8 +5,12 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,24 +24,33 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.CreditCard
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -47,10 +60,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dlocker.app.R
 import com.dlocker.app.data.db.DocumentEntity
 import com.dlocker.app.data.db.FolderEntity
 import com.dlocker.app.data.db.FolderWithCount
@@ -59,7 +80,9 @@ import com.dlocker.app.data.model.DocumentCategoryTemplate
 import com.dlocker.app.data.model.LinkedContact
 import com.dlocker.app.data.model.QuickMetadataField
 import com.dlocker.app.data.model.StorageMode
+import com.dlocker.app.ui.components.DLockerSwitch
 import com.dlocker.app.ui.components.GlassCard
+import com.dlocker.app.ui.components.GlassIconButton
 import com.dlocker.app.ui.components.QuickCopyMetadataRow
 import com.dlocker.app.ui.components.StatusPill
 import com.dlocker.app.ui.components.iconForFolderName
@@ -74,11 +97,16 @@ fun FolderDetailScreen(
     subfolders: List<FolderWithCount>,
     documents: List<DocumentEntity>,
     onBack: () -> Unit,
+    onEditCurrentFolder: () -> Unit,
+    onDeleteCurrentFolder: () -> Unit,
     onOpenSubfolder: (Long) -> Unit,
+    onEditSubfolder: (FolderWithCount) -> Unit,
+    onDeleteSubfolder: (FolderWithCount) -> Unit,
     onDocumentTap: (DocumentEntity) -> Unit,
     onViewFullDocument: (Long) -> Unit,
     onPersonalizeName: (DocumentEntity) -> Unit,
     onMoveDocument: (DocumentEntity) -> Unit,
+    onManageDocumentTags: (DocumentEntity) -> Unit,
     onToggleDocumentOffline: (DocumentEntity, Boolean) -> Unit,
     onOpenOrAddQuickView: (DocumentEntity) -> Unit,
     onEditQuickView: (DocumentEntity) -> Unit,
@@ -94,6 +122,8 @@ fun FolderDetailScreen(
         name: String,
         storageMode: StorageMode,
         localEncrypt: Boolean,
+        iconName: String,
+        accentColorHex: String,
         template: DocumentCategoryTemplate,
         quickShow: Boolean
     ) -> Unit,
@@ -131,166 +161,258 @@ fun FolderDetailScreen(
             documents.none { it.fileName.contains(slot.split(" ").first(), ignoreCase = true) }
     }
 
+    var showSearchField by remember { mutableStateOf(false) }
+    var folderQuery by remember { mutableStateOf("") }
     var showOfflineOffConfirm by remember { mutableStateOf(false) }
     var showCreateSubfolder by remember { mutableStateOf(false) }
     var showEditMetaDialog by remember { mutableStateOf(false) }
+    var folderMenuExpanded by remember { mutableStateOf(false) }
+    var showDeleteCurrentConfirm by remember { mutableStateOf(false) }
+    var deletingSubfolder by remember { mutableStateOf<FolderWithCount?>(null) }
+
+    val filteredDocs = remember(documents, folderQuery) {
+        if (folderQuery.isBlank()) documents
+        else documents.filter {
+            it.effectiveDisplayName.contains(folderQuery, ignoreCase = true) ||
+                it.fileName.contains(folderQuery, ignoreCase = true) ||
+                it.ocrMarkdownText.contains(folderQuery, ignoreCase = true)
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Header Row
+        // 1. Sleek Top Navigation Row matching Sheet 2 Phone 2: < + Mini Emblem ... [Search] [...]
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Back",
-                        tint = colors.textPrimary
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back",
+                            tint = colors.textPrimary
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    Image(
+                        painter = painterResource(id = R.drawable.dlocker_emblem),
+                        contentDescription = "D Locker",
+                        modifier = Modifier.size(30.dp),
+                        contentScale = ContentScale.Fit
                     )
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = folder.name,
-                        color = colors.textPrimary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 20.sp
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    GlassIconButton(
+                        icon = if (showSearchField) Icons.Rounded.Close else Icons.Rounded.Search,
+                        contentDescription = "Search in Folder",
+                        tint = colors.textPrimary,
+                        size = 36.dp,
+                        cornerRadius = 999.dp,
+                        onClick = {
+                            showSearchField = !showSearchField
+                            if (!showSearchField) folderQuery = ""
+                        }
                     )
-                    Text(
-                        text = "${documents.size} documents • ${storageMode.label}",
-                        color = colors.textSecondary,
-                        fontSize = 12.sp
-                    )
-                }
-                IconButton(onClick = { showCreateSubfolder = true }) {
-                    Icon(Icons.Rounded.CreateNewFolder, contentDescription = "New Subfolder", tint = colors.accent)
-                }
-                IconButton(onClick = onScanDocumentClick) {
-                    Icon(Icons.Rounded.DocumentScanner, contentDescription = "Scan Document", tint = colors.accent)
-                }
-                IconButton(onClick = { onImportFileClick(null) }) {
-                    Icon(Icons.Rounded.UploadFile, contentDescription = "Import Document", tint = colors.accent)
-                }
-            }
-        }
-
-        // Encryption & Offline Availability Controls
-        item {
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (!isLocalOnly) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                    Box {
+                        GlassIconButton(
+                            icon = Icons.Rounded.MoreHoriz,
+                            contentDescription = "Folder Options",
+                            tint = colors.textPrimary,
+                            size = 36.dp,
+                            cornerRadius = 999.dp,
+                            onClick = { folderMenuExpanded = true }
+                        )
+                        DropdownMenu(
+                            expanded = folderMenuExpanded,
+                            onDismissRequest = { folderMenuExpanded = false }
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Offline Availability",
-                                    color = colors.textPrimary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 14.sp
-                                )
-                                Text(
-                                    text = "Keep private offline copies on this device",
-                                    color = colors.textSecondary,
-                                    fontSize = 11.sp
-                                )
-                            }
-                            Switch(
-                                checked = isOfflineEnabled,
-                                onCheckedChange = { enable ->
-                                    if (!enable) showOfflineOffConfirm = true
-                                    else onToggleOfflineMode(true)
+                            DropdownMenuItem(
+                                text = { Text("New Subfolder") },
+                                leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, null) },
+                                onClick = {
+                                    folderMenuExpanded = false
+                                    showCreateSubfolder = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (folder.isTagFolder) "Edit Tag & Folder" else "Edit Folder") },
+                                leadingIcon = { Icon(Icons.Rounded.Edit, null) },
+                                onClick = {
+                                    folderMenuExpanded = false
+                                    onEditCurrentFolder()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (folder.isTagFolder) "Delete Tag & Folder" else "Delete Folder") },
+                                leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null) },
+                                onClick = {
+                                    folderMenuExpanded = false
+                                    showDeleteCurrentConfirm = true
                                 }
                             )
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Rounded.Lock,
-                                contentDescription = null,
-                                tint = SemanticColors.EncryptedViolet,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "Private Vault Protection Active",
-                                color = SemanticColors.EncryptedViolet,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Local-Only Vault Protection",
-                                    color = colors.textPrimary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 14.sp
-                                )
-                                Text(
-                                    text = if (folder.localEncryptionEnabled) "Protected locally on this device"
-                                    else "Standard local files (not synced)",
-                                    color = colors.textSecondary,
-                                    fontSize = 11.sp
-                                )
-                            }
-                            Switch(
-                                checked = folder.localEncryptionEnabled,
-                                onCheckedChange = onToggleLocalOnlyEncryption
-                            )
-                        }
                     }
+                }
+            }
+        }
 
-                    // Quick Action Buttons (Upload Any Format, A4 ID Composer, Scan All Existing with OCRia-nano)
+        // 2. Clean Folder Title / Breadcrumb Header
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = if (folder.isTagFolder) "#${folder.name}" else folder.name,
+                    color = colors.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 22.sp
+                )
+                Text(
+                    text = buildString {
+                        if (folder.isTagFolder) append("Tag Folder • ")
+                        append("${documents.size} Files • ${storageMode.label}")
+                    },
+                    color = colors.textSecondary,
+                    fontSize = 12.sp
+                )
+            }
+        }
+
+        if (showSearchField) {
+            item {
+                GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 14.dp) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedButton(
-                            onClick = { onImportFileClick(null) },
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
-                        ) {
-                            Icon(Icons.Rounded.Add, null, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(3.dp))
-                            Text("Upload", fontSize = 11.sp)
-                        }
-                        OutlinedButton(
-                            onClick = onComposeA4IdCardClick,
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
-                        ) {
-                            Icon(Icons.Rounded.CreditCard, null, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(3.dp))
-                            Text("A4 ID", fontSize = 11.sp)
-                        }
-                        OutlinedButton(
-                            onClick = onBatchScanFolderWithOcria,
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
-                        ) {
-                            Icon(Icons.Rounded.AutoAwesome, null, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(3.dp))
-                            Text("OCRia All", fontSize = 11.sp)
+                        Icon(Icons.Rounded.Search, null, tint = colors.textSecondary, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Box(modifier = Modifier.weight(1f)) {
+                            if (folderQuery.isEmpty()) {
+                                Text("Filter files in ${folder.name}...", color = colors.textSecondary, fontSize = 13.sp)
+                            }
+                            BasicTextField(
+                                value = folderQuery,
+                                onValueChange = { folderQuery = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = colors.textPrimary, fontSize = 13.sp),
+                                cursorBrush = SolidColor(colors.accent),
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
                     }
                 }
             }
         }
 
-        // Quick Metadata Card (Pinned Monospace Fields with 1-Tap Copy)
+        // 3. Sleek Offline Available / Local Protection Toggle Bar matching Sheet 2 Phone 2
         item {
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
+            GlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 16.dp,
+                borderColor = colors.glassBorder.copy(alpha = 0.45f)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (!isLocalOnly) Icons.Rounded.CloudQueue else Icons.Rounded.Lock,
+                            contentDescription = null,
+                            tint = if (!isLocalOnly) colors.accent else SemanticColors.EncryptedViolet,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = if (!isLocalOnly) "Offline Available" else "Local Vault Protection",
+                                color = colors.textPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp
+                            )
+                            Text(
+                                text = if (!isLocalOnly) "Keep private offline mirror on this device"
+                                else if (folder.localEncryptionEnabled) "Protected locally on this device"
+                                else "Standard local files (not synced)",
+                                color = colors.textSecondary,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+                    if (!isLocalOnly) {
+                        DLockerSwitch(
+                            checked = isOfflineEnabled,
+                            onCheckedChange = { enable ->
+                                if (!enable) showOfflineOffConfirm = true
+                                else onToggleOfflineMode(true)
+                            }
+                        )
+                    } else {
+                        DLockerSwitch(
+                            checked = folder.localEncryptionEnabled,
+                            onCheckedChange = onToggleLocalOnlyEncryption
+                        )
+                    }
+                }
+            }
+        }
+
+        // 4. Compact Glass Action Bar (Upload | Scan | A4 ID | OCRia All)
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FolderActionChip(
+                    icon = Icons.Rounded.UploadFile,
+                    label = "Upload",
+                    modifier = Modifier.weight(1f),
+                    onClick = { onImportFileClick(null) }
+                )
+                FolderActionChip(
+                    icon = Icons.Rounded.DocumentScanner,
+                    label = "Scan",
+                    modifier = Modifier.weight(1f),
+                    onClick = onScanDocumentClick
+                )
+                FolderActionChip(
+                    icon = Icons.Rounded.CreditCard,
+                    label = "A4 ID",
+                    modifier = Modifier.weight(1f),
+                    onClick = onComposeA4IdCardClick
+                )
+                FolderActionChip(
+                    icon = Icons.Rounded.AutoAwesome,
+                    label = "OCRia",
+                    modifier = Modifier.weight(1f),
+                    onClick = onBatchScanFolderWithOcria
+                )
+            }
+        }
+
+        // 5. Folder Metadata Card matching Sheet 2 Phone 2 (Hairline Dividers + [Copy] Pills)
+        item {
+            GlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 16.dp,
+                borderColor = colors.glassBorder.copy(alpha = 0.4f)
+            ) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -298,23 +420,30 @@ fun FolderDetailScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Quick Metadata Card",
+                            text = "${folder.name} Metadata",
                             color = colors.textPrimary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp
                         )
                         IconButton(onClick = { showEditMetaDialog = true }, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.Rounded.Edit, contentDescription = "Edit Metadata", tint = colors.accent, modifier = Modifier.size(18.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = "Edit Metadata",
+                                tint = colors.accent,
+                                modifier = Modifier.size(16.dp)
+                            )
                         }
                     }
                     if (quickFields.isEmpty()) {
+                        Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Pin Reg No, Policy No, Chassis No, or Account IDs here for 1-tap copy.",
+                            text = "Pin Registration No, Policy No, or Account IDs here for 1-tap copy.",
                             color = colors.textSecondary,
                             fontSize = 12.sp
                         )
                     } else {
-                        quickFields.forEach { field ->
+                        Spacer(Modifier.height(4.dp))
+                        quickFields.forEachIndexed { idx, field ->
                             QuickCopyMetadataRow(
                                 label = field.key,
                                 value = field.value,
@@ -324,30 +453,50 @@ fun FolderDetailScreen(
                                     onShowMessage("Copied ${field.key}")
                                 }
                             )
+                            if (idx < quickFields.lastIndex) {
+                                HorizontalDivider(color = colors.glassBorder.copy(alpha = 0.22f))
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Subfolders (Unlimited Hierarchy)
+        // 6. Subfolders Strip (with Edit & Delete per Subfolder!)
         if (subfolders.isNotEmpty()) {
             item {
-                Text(
-                    text = "Subfolders",
-                    color = colors.textPrimary,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp
-                )
-                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Subfolders",
+                        color = colors.textPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp
+                    )
+                    Text(
+                        text = "+ Add",
+                        color = colors.accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { showCreateSubfolder = true }
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(subfolders, key = { it.id }) { sub ->
+                        var subMenuExpanded by remember(sub.id) { mutableStateOf(false) }
                         GlassCard(
                             cornerRadius = 14.dp,
                             onClick = { onOpenSubfolder(sub.id) }
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
@@ -363,6 +512,41 @@ fun FolderDetailScreen(
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 13.sp
                                 )
+                                Spacer(Modifier.width(4.dp))
+                                Box {
+                                    IconButton(
+                                        onClick = { subMenuExpanded = true },
+                                        modifier = Modifier.size(26.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.MoreVert,
+                                            contentDescription = "Subfolder options",
+                                            tint = colors.textSecondary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = subMenuExpanded,
+                                        onDismissRequest = { subMenuExpanded = false }
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("Edit Subfolder") },
+                                            leadingIcon = { Icon(Icons.Rounded.Edit, null) },
+                                            onClick = {
+                                                subMenuExpanded = false
+                                                onEditSubfolder(sub)
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Delete Subfolder") },
+                                            leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null) },
+                                            onClick = {
+                                                subMenuExpanded = false
+                                                deletingSubfolder = sub
+                                            }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -370,20 +554,21 @@ fun FolderDetailScreen(
             }
         }
 
-        // Documents List (All Opened Strictly In-App!)
+        // 7. Documents • N Files
         item {
             Text(
-                text = "Documents (${documents.size})",
+                text = "Documents • ${filteredDocs.size} Files",
                 color = colors.textPrimary,
                 fontWeight = FontWeight.Bold,
                 fontSize = 15.sp
             )
         }
-        if (documents.isEmpty()) {
+        if (filteredDocs.isEmpty()) {
             item {
                 GlassCard(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = "No documents yet. Tap Upload File or Scan — original format is always preserved and viewed strictly inside D Locker.",
+                        text = if (folderQuery.isNotBlank()) "No matching documents in this folder."
+                        else "No documents yet. Tap Upload or Scan — original format is preserved and opened strictly inside D Locker.",
                         color = colors.textSecondary,
                         fontSize = 12.sp,
                         modifier = Modifier.padding(16.dp)
@@ -391,20 +576,22 @@ fun FolderDetailScreen(
                 }
             }
         } else {
-            items(documents, key = { it.id }) { doc ->
+            items(filteredDocs, key = { it.id }) { doc ->
                 RecentDocumentRow(
                     doc = doc,
                     onOpen = { onDocumentTap(doc) },
                     onViewFull = { onViewFullDocument(doc.id) },
                     onPersonalizeName = { onPersonalizeName(doc) },
                     onMoveToFolder = { onMoveDocument(doc) },
+                    onManageTags = { onManageDocumentTags(doc) },
                     onToggleOffline = { onToggleDocumentOffline(doc, !doc.isOfflinePinned) },
                     onOpenOrAddQuickView = { onOpenOrAddQuickView(doc) },
                     onEditQuickView = { onEditQuickView(doc) },
                     onScanWithOcria = { onScanDocWithOcria(doc.id) },
                     onDeleteQuickView = { onDeleteQuickView(doc.id) },
                     onToggleFavorite = { onToggleFavorite(doc.id) },
-                    onDelete = { onDeleteDocument(doc.id) }
+                    onDelete = { onDeleteDocument(doc.id) },
+                    viaTagLabel = if (folder.isTagFolder && doc.folderId != folder.id) "#${folder.name}" else null
                 )
             }
         }
@@ -443,56 +630,88 @@ fun FolderDetailScreen(
             }
         }
 
-        // Folder Footer: Linked Contacts (1-tap Call) & Quick Notes
+        // 8. Linked Contacts Pill Strip & Quick Notes matching Sheet 2 Phone 2
         item {
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Linked Contacts",
+                        color = colors.textPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp
+                    )
+                    Text(
+                        text = "Edit",
+                        color = colors.accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { showEditMetaDialog = true }
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+
+                if (contactsAndNotes.contacts.isNotEmpty()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(contactsAndNotes.contacts) { contact ->
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(colors.surfaceElevated.copy(alpha = 0.85f))
+                                    .border(1.dp, colors.glassBorder.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                                    .clickable {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_DIAL, Uri.parse("tel:${contact.phone}"))
+                                        )
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Call,
+                                    contentDescription = "Call",
+                                    tint = colors.accent,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(7.dp))
+                                Text(
+                                    text = contact.name,
+                                    color = colors.textPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    GlassCard(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        cornerRadius = 14.dp,
+                        onClick = { showEditMetaDialog = true }
                     ) {
                         Text(
-                            text = "Linked Contacts & Quick Notes",
-                            color = colors.textPrimary,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp
+                            text = "Tap to add insurance agents, emergency contacts, or quick notes.",
+                            color = colors.textSecondary,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(14.dp)
                         )
-                        TextButton(onClick = { showEditMetaDialog = true }) {
-                            Text("Edit", color = colors.accent, fontSize = 12.sp)
-                        }
                     }
-                    contactsAndNotes.contacts.forEach { contact ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    context.startActivity(
-                                        Intent(Intent.ACTION_DIAL, Uri.parse("tel:${contact.phone}"))
-                                    )
-                                }
-                                .padding(vertical = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column {
-                                Text("${contact.name} (${contact.role})", color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                                Text(contact.phone, color = colors.accent, fontSize = 12.sp)
-                            }
-                            Icon(Icons.Rounded.Call, contentDescription = "Call", tint = SemanticColors.ValidEmerald)
-                        }
-                    }
-                    if (contactsAndNotes.notes.isNotBlank()) {
+                }
+
+                if (contactsAndNotes.notes.isNotBlank()) {
+                    GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 14.dp) {
                         Text(
                             text = contactsAndNotes.notes,
                             color = colors.textSecondary,
-                            fontSize = 12.sp
-                        )
-                    } else if (contactsAndNotes.contacts.isEmpty()) {
-                        Text(
-                            text = "Add insurance agent phone numbers or renewal notes here.",
-                            color = colors.textSecondary,
-                            fontSize = 12.sp
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(12.dp)
                         )
                     }
                 }
@@ -525,8 +744,8 @@ fun FolderDetailScreen(
         CreateFolderDialog(
             title = "Create Subfolder in ${folder.name}",
             onDismiss = { showCreateSubfolder = false },
-            onConfirm = { name, mode, localEncrypt, template, quickShow ->
-                onCreateSubfolder(name, mode, localEncrypt, template, quickShow)
+            onConfirm = { name, mode, localEncrypt, iconName, colorHex, template, quickShow ->
+                onCreateSubfolder(name, mode, localEncrypt, iconName, colorHex, template, quickShow)
                 showCreateSubfolder = false
             }
         )
@@ -541,6 +760,86 @@ fun FolderDetailScreen(
                 onSaveMetadata(fields, cn)
                 showEditMetaDialog = false
             }
+        )
+    }
+
+    if (showDeleteCurrentConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteCurrentConfirm = false },
+            title = { Text(if (folder.isTagFolder) "Delete Tag \"#${folder.name}\"?" else "Delete Folder \"${folder.name}\"?") },
+            text = {
+                Text(
+                    if (folder.isTagFolder) {
+                        "This removes tag #${folder.name} and moves its tag folder to Trash. Files stored in other folders stay untouched."
+                    } else {
+                        "Move \"${folder.name}\" and its subfolders to the 30-day Trash Bin?"
+                    }
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showDeleteCurrentConfirm = false
+                    onDeleteCurrentFolder()
+                }) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteCurrentConfirm = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    deletingSubfolder?.let { sub ->
+        AlertDialog(
+            onDismissRequest = { deletingSubfolder = null },
+            title = { Text("Delete Subfolder \"${sub.name}\"?") },
+            text = {
+                Text("Move subfolder \"${sub.name}\" and its nested subfolders to the 30-day Trash Bin?")
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val target = sub
+                    deletingSubfolder = null
+                    onDeleteSubfolder(target)
+                }) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingSubfolder = null }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun FolderActionChip(
+    icon: ImageVector,
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val colors = LocalDLockerColors.current
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.surfaceElevated.copy(alpha = if (colors.isLight) 0.92f else 0.78f))
+            .border(1.dp, colors.glassBorder.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 9.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = colors.accent,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = label,
+            color = colors.textPrimary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1
         )
     }
 }

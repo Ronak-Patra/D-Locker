@@ -88,6 +88,7 @@ class VaultRepository(
         val folder = folderDao.getFolderById(folderId) ?: return
         val clean = newName.trim()
         if (clean.isEmpty()) return
+        val renamed = folder.name != clean
         folderDao.update(
             folder.copy(
                 name = clean,
@@ -96,11 +97,118 @@ class VaultRepository(
                 updatedAt = System.currentTimeMillis()
             )
         )
+        // If this folder backs a Tag, keep Tag metadata in sync too
+        tagDao.findByFolderId(folderId)?.let { tag ->
+            tagDao.updateTag(
+                tag.copy(
+                    name = clean,
+                    iconName = iconName,
+                    colorHex = accentColorHex
+                )
+            )
+        }
+        if (renamed && !folder.driveFolderId.isNullOrBlank()) {
+            syncQueueDao.enqueue(
+                SyncQueueEntity(
+                    entityType = "FOLDER",
+                    entityId = folderId,
+                    operation = "RENAME_FOLDER"
+                )
+            )
+        }
     }
 
     suspend fun deleteFolder(folderId: Long) {
         folderDao.softDelete(folderId)
+        // Soft-delete any direct child subfolders as well so nothing leaks orphaned
+        val allActive = folderDao.observeAllActiveFolders().first()
+        allActive.filter { it.parentId == folderId }.forEach { child ->
+            folderDao.softDelete(child.id)
+        }
     }
+
+    suspend fun restoreFolder(folderId: Long) {
+        folderDao.restore(folderId)
+    }
+
+    suspend fun permanentlyDeleteFolder(folder: FolderEntity) {
+        tagDao.findByFolderId(folder.id)?.let { tagDao.deleteTag(it) }
+        folderDao.deletePermanent(folder)
+    }
+
+    /**
+     * Creates a new Tag along with its own dedicated individual Tag Folder (`isTagFolder = true`).
+     */
+    suspend fun createTagWithIndividualFolder(
+        name: String,
+        iconName: String,
+        colorHex: String,
+        storageMode: StorageMode = StorageMode.SERVER_ONLY
+    ): Long {
+        val clean = name.trim().removePrefix("#")
+        require(clean.isNotEmpty()) { "Tag name cannot be empty" }
+        val existing = tagDao.findByName(clean)
+        if (existing != null && existing.folderId != null) {
+            folderDao.restore(existing.folderId)
+            return existing.folderId
+        }
+        val folderId = folderDao.insert(
+            FolderEntity(
+                parentId = null,
+                name = clean,
+                categoryType = DocumentCategoryTemplate.BLANK.name,
+                iconName = iconName,
+                accentColorHex = colorHex,
+                storageMode = storageMode.name,
+                localEncryptionEnabled = true,
+                isTagFolder = true
+            )
+        )
+        if (existing != null) {
+            tagDao.updateTag(existing.copy(iconName = iconName, colorHex = colorHex, folderId = folderId))
+        } else {
+            tagDao.insertTag(
+                TagEntity(
+                    name = clean,
+                    colorHex = colorHex,
+                    iconName = iconName,
+                    folderId = folderId
+                )
+            )
+        }
+        return folderId
+    }
+
+    suspend fun updateTagAndFolder(
+        tagId: Long,
+        newName: String,
+        iconName: String,
+        colorHex: String
+    ) {
+        val tag = tagDao.findById(tagId) ?: return
+        val clean = newName.trim().removePrefix("#")
+        if (clean.isEmpty()) return
+        tagDao.updateTag(tag.copy(name = clean, iconName = iconName, colorHex = colorHex))
+        tag.folderId?.let { fid ->
+            updateFolderAppearance(fid, clean, iconName, colorHex)
+        }
+    }
+
+    suspend fun deleteTagAndFolder(tagId: Long) {
+        val tag = tagDao.findById(tagId) ?: return
+        tag.folderId?.let { folderDao.softDelete(it) }
+        tagDao.deleteTag(tag)
+    }
+
+    suspend fun setDocumentTags(docId: Long, tagIds: Set<Long>) {
+        tagDao.clearTagsForDocument(docId)
+        tagIds.forEach { tid ->
+            tagDao.attachTag(DocumentTagCrossRef(docId, tid))
+        }
+    }
+
+    suspend fun getDocumentTagIds(docId: Long): Set<Long> =
+        tagDao.getTagIdsForDocumentOnce(docId).toSet()
 
     suspend fun reorderRootFolder(folderId: Long, moveUp: Boolean) {
         val roots = folderDao.getRootFoldersOnce().toMutableList()
@@ -182,6 +290,14 @@ class VaultRepository(
                         entityId = doc.id,
                         operation = "UPLOAD",
                         stagingUri = newLocalUri
+                    )
+                )
+            } else if (!isTargetLocalOnly && !doc.driveFileId.isNullOrBlank()) {
+                syncQueueDao.enqueue(
+                    SyncQueueEntity(
+                        entityType = "DOCUMENT",
+                        entityId = doc.id,
+                        operation = "MOVE"
                     )
                 )
             }
@@ -277,7 +393,8 @@ class VaultRepository(
         slotName: String? = null,
         customFileName: String? = null,
         displayName: String? = null,
-        quickViewCard: DocumentQuickViewCard? = null
+        quickViewCard: DocumentQuickViewCard? = null,
+        tagIds: Set<Long> = emptySet()
     ): DocumentEntity = withContext(Dispatchers.IO) {
         val folder = folderDao.getFolderById(folderId)
             ?: throw IllegalArgumentException("Folder $folderId not found")
@@ -304,7 +421,8 @@ class VaultRepository(
             plaintextBytes = rawBytes,
             slotName = slotName,
             displayName = displayName,
-            quickViewCard = quickViewCard
+            quickViewCard = quickViewCard,
+            tagIds = tagIds
         )
     }
 
@@ -446,7 +564,8 @@ class VaultRepository(
         plaintextBytes: ByteArray,
         slotName: String? = null,
         displayName: String? = null,
-        quickViewCard: DocumentQuickViewCard? = null
+        quickViewCard: DocumentQuickViewCard? = null,
+        tagIds: Set<Long> = emptySet()
     ): DocumentEntity = withContext(Dispatchers.IO) {
         val prefs = prefsRepo.preferencesFlow.first()
         val storageMode = runCatching { StorageMode.valueOf(folder.storageMode) }
@@ -491,6 +610,13 @@ class VaultRepository(
             modifiedAt = System.currentTimeMillis()
         )
         val newId = documentDao.insert(docEntity)
+
+        // Attach explicitly chosen tags + auto-attach owning Tag if uploaded directly into a Tag Folder
+        val effectiveTags = tagIds.toMutableSet()
+        tagDao.findByFolderId(folder.id)?.let { owningTag -> effectiveTags.add(owningTag.id) }
+        effectiveTags.forEach { tid ->
+            tagDao.attachTag(DocumentTagCrossRef(newId, tid))
+        }
 
         if (!isLocalOnly) {
             syncQueueDao.enqueue(
