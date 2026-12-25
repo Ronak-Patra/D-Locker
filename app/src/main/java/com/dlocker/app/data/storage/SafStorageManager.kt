@@ -161,6 +161,134 @@ class SafStorageManager(
     }
 
     /**
+     * Ensures a matching local directory exists in the selected SAF folder (and internal fallback).
+     */
+    fun ensureLocalFolder(
+        safTreeUriString: String?,
+        folderPathSegments: List<String>
+    ) {
+        if (folderPathSegments.isEmpty()) return
+        runCatching {
+            if (!safTreeUriString.isNullOrBlank()) {
+                val rootDoc = DocumentFile.fromTreeUri(context, Uri.parse(safTreeUriString))
+                if (rootDoc != null && rootDoc.canWrite()) {
+                    resolveOrCreateSafDir(rootDoc, folderPathSegments)
+                    return
+                }
+            }
+            resolveOrCreateInternalDir(internalVaultRoot, folderPathSegments)
+        }
+    }
+
+    /**
+     * Renames a local directory in SAF and/or app-private vault storage so local folders
+     * stay strictly mirrored with Drive/app folder renames.
+     */
+    fun renameLocalFolder(
+        safTreeUriString: String?,
+        oldPathSegments: List<String>,
+        newFolderName: String
+    ): Boolean {
+        if (oldPathSegments.isEmpty()) return false
+        val cleanNew = sanitizeSegment(newFolderName)
+        var changed = false
+
+        if (!safTreeUriString.isNullOrBlank()) {
+            runCatching {
+                val rootDoc = DocumentFile.fromTreeUri(context, Uri.parse(safTreeUriString))
+                val targetDir = rootDoc?.let { findExistingSafDir(it, oldPathSegments) }
+                if (targetDir != null && targetDir.isDirectory) {
+                    if (targetDir.renameTo(cleanNew)) changed = true
+                }
+            }
+        }
+
+        runCatching {
+            val oldInternal = findExistingInternalDir(internalVaultRoot, oldPathSegments)
+            if (oldInternal != null && oldInternal.exists() && oldInternal.isDirectory) {
+                val renamedInternal = File(oldInternal.parentFile, cleanNew)
+                if (oldInternal.absolutePath != renamedInternal.absolutePath) {
+                    if (oldInternal.renameTo(renamedInternal)) changed = true
+                }
+            }
+        }
+        return changed
+    }
+
+    /**
+     * Deletes a local folder and all its nested files/subfolders from BOTH the selected SAF
+     * directory and app-private vault storage.
+     */
+    fun deleteLocalFolder(
+        safTreeUriString: String?,
+        folderPathSegments: List<String>
+    ): Boolean {
+        if (folderPathSegments.isEmpty()) return false
+        var deleted = false
+
+        if (!safTreeUriString.isNullOrBlank()) {
+            runCatching {
+                val rootDoc = DocumentFile.fromTreeUri(context, Uri.parse(safTreeUriString))
+                val targetDir = rootDoc?.let { findExistingSafDir(it, folderPathSegments) }
+                if (targetDir != null && targetDir.exists()) {
+                    if (targetDir.delete()) deleted = true
+                }
+            }
+        }
+
+        runCatching {
+            val internalDir = findExistingInternalDir(internalVaultRoot, folderPathSegments)
+            if (internalDir != null && internalDir.exists()) {
+                if (internalDir.deleteRecursively()) deleted = true
+            }
+        }
+        return deleted
+    }
+
+    /**
+     * Renames an individual local file on disk / SAF when a document filename changes.
+     */
+    fun renameLocalFile(uriString: String?, newStoredFileName: String): String? {
+        if (uriString.isNullOrBlank()) return null
+        return runCatching {
+            val uri = Uri.parse(uriString)
+            if (uri.scheme == "file") {
+                val oldFile = File(uri.path ?: return null)
+                if (!oldFile.exists()) return null
+                val newFile = File(oldFile.parentFile, newStoredFileName)
+                if (oldFile.renameTo(newFile)) Uri.fromFile(newFile).toString() else uriString
+            } else {
+                val docFile = DocumentFile.fromSingleUri(context, uri) ?: return null
+                if (docFile.renameTo(newStoredFileName)) docFile.uri.toString() else uriString
+            }
+        }.getOrDefault(uriString)
+    }
+
+    /**
+     * Recomputes the internal `file://` URI if a file sits inside a renamed internal directory.
+     */
+    fun remapInternalUriAfterFolderRename(
+        uriString: String?,
+        oldPathSegments: List<String>,
+        newFolderName: String
+    ): String? {
+        if (uriString.isNullOrBlank() || oldPathSegments.isEmpty()) return uriString
+        val uri = Uri.parse(uriString)
+        if (uri.scheme != "file") return uriString
+        val oldDir = oldPathSegments.fold(internalVaultRoot) { acc, seg -> File(acc, sanitizeSegment(seg)) }
+        val newSegments = oldPathSegments.dropLast(1) + sanitizeSegment(newFolderName)
+        val newDir = newSegments.fold(internalVaultRoot) { acc, seg -> File(acc, sanitizeSegment(seg)) }
+        val oldPath = uri.path ?: return uriString
+        val oldPrefix = oldDir.absolutePath
+        return if (oldPath == oldPrefix || oldPath.startsWith(oldPrefix + File.separator)) {
+            val updatedPath = newDir.absolutePath + oldPath.removePrefix(oldPrefix)
+            Uri.fromFile(File(updatedPath)).toString()
+        } else {
+            uriString
+        }
+    }
+
+    /**
      * Deletes a local SAF or private file (used when toggling Offline Mode OFF or purging trash).
      */
     fun deleteLocalFile(uriString: String?): Boolean {
@@ -231,6 +359,27 @@ class SafStorageManager(
                 current.createDirectory(clean)
                     ?: throw IllegalStateException("Cannot create SAF subdirectory: $clean")
             }
+        }
+        return current
+    }
+
+    private fun findExistingSafDir(root: DocumentFile, segments: List<String>): DocumentFile? {
+        var current: DocumentFile = root
+        for (rawSegment in segments) {
+            val clean = sanitizeSegment(rawSegment)
+            val next = current.findFile(clean) ?: return null
+            if (!next.isDirectory) return null
+            current = next
+        }
+        return current
+    }
+
+    private fun findExistingInternalDir(root: File, segments: List<String>): File? {
+        var current = root
+        for (rawSegment in segments) {
+            val next = File(current, sanitizeSegment(rawSegment))
+            if (!next.exists() || !next.isDirectory) return null
+            current = next
         }
         return current
     }

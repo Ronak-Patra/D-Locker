@@ -456,16 +456,26 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    /**
+     * Fetches encrypted document bytes directly from Google Drive in-memory so Cloud-Only
+     * files are 100% readable, shareable, printable, and scannable whenever internet is available
+     * (without needing a permanent local copy; enabling Offline Available keeps a local copy so
+     * files remain readable WITHOUT internet).
+     */
+    private suspend fun fetchDriveBytesForDocument(driveFileId: String): ByteArray {
+        val token = container.googleAuthManager.getCachedAccessToken()
+            ?: container.googleAuthManager.tryGetSilentAccessToken()
+            ?: throw IllegalStateException("Internet or Google Sign-In required for cloud-only files")
+        return container.driveApiClient.downloadFileBytes(token, driveFileId)
+    }
+
     fun toggleDocumentOfflineAvailable(docId: Long, enabled: Boolean) {
         viewModelScope.launch {
             runCatching {
-                val token = container.googleAuthManager.getCachedAccessToken()
                 val msg = repo.setDocumentOfflineAvailable(
                     docId = docId,
                     enabled = enabled,
-                    driveDownloadBytes = if (!token.isNullOrBlank()) {
-                        { driveId -> container.driveApiClient.downloadFileBytes(token, driveId) }
-                    } else null
+                    driveDownloadBytes = { driveId -> fetchDriveBytesForDocument(driveId) }
                 )
                 showMessage(msg)
             }.onFailure {
@@ -532,7 +542,12 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     suspend fun scanExistingDocumentForQuickView(docId: Long): Result<DocumentQuickViewCard> {
-        return runCatching { repo.scanExistingDocumentForQuickView(docId) }
+        return runCatching {
+            repo.scanExistingDocumentForQuickView(
+                docId = docId,
+                fetchFromDriveBytes = ::fetchDriveBytesForDocument
+            )
+        }
     }
 
     fun saveDocumentQuickView(docId: Long, card: DocumentQuickViewCard) {
@@ -553,7 +568,10 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _batchScanStatus.value = "Scanning document with inbuilt OCRia-nano..."
             try {
-                repo.scanExistingDocumentForQuickView(docId)
+                repo.scanExistingDocumentForQuickView(
+                    docId = docId,
+                    fetchFromDriveBytes = ::fetchDriveBytesForDocument
+                )
                 showMessage("OCRia-nano scan complete — Quick View Card updated!")
             } catch (e: Exception) {
                 showMessage("OCRia-nano scan failed: ${e.message}")
@@ -573,7 +591,8 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
             try {
                 val (scanned, skipped) = repo.batchScanDocumentsWithOcria(
                     folderId = folderId,
-                    onlyMissingQuickView = onlyMissingQuickView
+                    onlyMissingQuickView = onlyMissingQuickView,
+                    fetchFromDriveBytes = ::fetchDriveBytesForDocument
                 ) { current, total, fileName ->
                     _batchScanStatus.value = "OCRia-nano scanning $current/$total: $fileName"
                 }
@@ -635,11 +654,19 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
 
     fun toggleFolderOffline(folderId: Long, enabled: Boolean) {
         viewModelScope.launch {
-            repo.setFolderOfflineMode(folderId, enabled)
-            showMessage(
-                if (enabled) "Folder Offline Access enabled"
-                else "Local offline copies removed (Google Drive copy untouched)"
-            )
+            runCatching {
+                repo.setFolderOfflineMode(
+                    folderId = folderId,
+                    offlineEnabled = enabled,
+                    driveDownloadBytes = { driveId -> fetchDriveBytesForDocument(driveId) }
+                )
+                showMessage(
+                    if (enabled) "Folder Offline Access enabled (readable without internet)"
+                    else "Local offline copies removed (still readable online from Drive)"
+                )
+            }.onFailure {
+                showMessage("Folder offline toggle failed: ${it.message}")
+            }
         }
     }
 
@@ -724,7 +751,12 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     suspend fun loadDecryptedDocumentBytes(doc: DocumentEntity): Result<ByteArray> {
-        return runCatching { repo.loadDocumentBytesInMemory(doc) }
+        return runCatching {
+            repo.loadDocumentBytesInMemory(
+                doc = doc,
+                fetchFromDriveBytes = ::fetchDriveBytesForDocument
+            )
+        }
     }
 
     suspend fun prepareShareIntent(
@@ -732,7 +764,10 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
         options: ShareExportOptions
     ): Result<Intent> {
         return runCatching {
-            val decrypted = repo.loadDocumentBytesInMemory(doc)
+            val decrypted = repo.loadDocumentBytesInMemory(
+                doc = doc,
+                fetchFromDriveBytes = ::fetchDriveBytesForDocument
+            )
             exportManager.buildShareIntent(
                 originalFileName = doc.fileName,
                 mimeType = doc.mimeType,

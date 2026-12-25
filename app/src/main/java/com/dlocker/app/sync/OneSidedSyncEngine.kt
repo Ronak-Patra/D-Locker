@@ -133,6 +133,9 @@ class OneSidedSyncEngine(
                         if (!doc.isOfflinePinned && item.stagingUri != null) {
                             safStorage.deleteLocalFile(item.stagingUri)
                         }
+                        if (!doc.isOfflinePinned && !doc.localSafUri.isNullOrBlank() && doc.localSafUri != item.stagingUri) {
+                            safStorage.deleteLocalFile(doc.localSafUri)
+                        }
 
                         db.documentDao().update(
                             doc.copy(
@@ -271,11 +274,20 @@ class OneSidedSyncEngine(
                         val existingDoc = db.documentDao().getByDriveFileId(fid)
                         if (existingDoc != null && !existingDoc.isDeleted) {
                             safStorage.deleteLocalFile(existingDoc.localSafUri)
+                            db.documentDao().update(existingDoc.copy(localSafUri = null, isOfflinePinned = false))
                             db.documentDao().softDelete(existingDoc.id)
                             pulled++
                         } else {
                             val existingFolder = db.folderDao().getFolderByDriveId(fid)
                             if (existingFolder != null && !existingFolder.isDeleted) {
+                                // Delete matching local folder + all its local document copies too!
+                                val segments = buildLocalFolderSegments(existingFolder)
+                                db.documentDao().getAllByFolderIncludingDeleted(existingFolder.id).forEach { childDoc ->
+                                    safStorage.deleteLocalFile(childDoc.localSafUri)
+                                    db.documentDao().update(childDoc.copy(localSafUri = null, isOfflinePinned = false))
+                                    db.documentDao().softDelete(childDoc.id)
+                                }
+                                safStorage.deleteLocalFolder(prefs.safTreeUri, segments)
                                 db.folderDao().softDelete(existingFolder.id)
                                 pulled++
                             }
@@ -360,6 +372,8 @@ class OneSidedSyncEngine(
 
                 val localFolderId = if (existingLocal != null) {
                     if (existingLocal.driveFolderId != child.id || existingLocal.name != child.name) {
+                        val renamedOnDrive = existingLocal.name != child.name
+                        val oldSegments = if (renamedOnDrive) buildLocalFolderSegments(existingLocal) else emptyList()
                         db.folderDao().update(
                             existingLocal.copy(
                                 driveFolderId = child.id,
@@ -367,19 +381,33 @@ class OneSidedSyncEngine(
                                 updatedAt = System.currentTimeMillis()
                             )
                         )
+                        if (renamedOnDrive) {
+                            safStorage.renameLocalFolder(safTreeUri, oldSegments, child.name)
+                            db.documentDao().getAllByFolderIncludingDeleted(existingLocal.id).forEach { doc ->
+                                val remapped = safStorage.remapInternalUriAfterFolderRename(doc.localSafUri, oldSegments, child.name)
+                                if (remapped != doc.localSafUri) {
+                                    db.documentDao().update(doc.copy(localSafUri = remapped))
+                                }
+                            }
+                        }
                     }
                     existingLocal.id
                 } else {
-                    db.folderDao().insert(
-                        FolderEntity(
-                            parentId = localParentFolderId,
-                            driveFolderId = child.id,
-                            name = child.name,
-                            storageMode = StorageMode.SERVER_ONLY.name,
-                            localEncryptionEnabled = true,
-                            isTagFolder = false
-                        )
+                    val parentFolder = localParentFolderId?.let { db.folderDao().getFolderById(it) }
+                    val inheritOffline = parentFolder?.storageMode == StorageMode.OFFLINE_PINNED.name
+                    val newFolder = FolderEntity(
+                        parentId = localParentFolderId,
+                        driveFolderId = child.id,
+                        name = child.name,
+                        storageMode = if (inheritOffline) StorageMode.OFFLINE_PINNED.name else StorageMode.SERVER_ONLY.name,
+                        localEncryptionEnabled = true,
+                        isTagFolder = false
                     )
+                    val insertedId = db.folderDao().insert(newFolder)
+                    if (inheritOffline) {
+                        safStorage.ensureLocalFolder(safTreeUri, buildLocalFolderSegments(newFolder.copy(id = insertedId)))
+                    }
+                    insertedId
                 }
 
                 pulled += pullFolderTreeRecursively(
@@ -401,6 +429,24 @@ class OneSidedSyncEngine(
                 }
 
                 if (existingDoc == null) {
+                    val targetFolder = db.folderDao().getFolderById(targetFolderId)
+                    val shouldPinOffline = targetFolder?.storageMode == StorageMode.OFFLINE_PINNED.name
+                    var mirroredLocalUri: String? = null
+                    if (shouldPinOffline && targetFolder != null) {
+                        runCatching {
+                            val dlocBytes = driveClient.downloadFileBytes(accessToken, child.id)
+                            val segments = buildLocalFolderSegments(targetFolder)
+                            val stored = safStorage.writeDocumentFile(
+                                safTreeUriString = safTreeUri,
+                                folderPathSegments = segments,
+                                originalFileName = cleanName,
+                                mimeType = guessMimeFromFileName(cleanName),
+                                sourceStream = ByteArrayInputStream(dlocBytes),
+                                encrypt = !cryptoEngine.hasDlocMagicHeader(dlocBytes)
+                            )
+                            mirroredLocalUri = stored.uriString
+                        }
+                    }
                     db.documentDao().insert(
                         DocumentEntity(
                             folderId = targetFolderId,
@@ -409,8 +455,8 @@ class OneSidedSyncEngine(
                             mimeType = guessMimeFromFileName(cleanName),
                             fileSizeBytes = child.size?.toLongOrNull() ?: 0L,
                             md5Checksum = child.md5Checksum.orEmpty(),
-                            localSafUri = null,
-                            isOfflinePinned = false,
+                            localSafUri = mirroredLocalUri,
+                            isOfflinePinned = mirroredLocalUri != null,
                             isLocalEncrypted = true,
                             syncState = SyncState.SYNCED.name,
                             modifiedAt = System.currentTimeMillis()
@@ -432,11 +478,12 @@ class OneSidedSyncEngine(
                             syncState = SyncState.SYNCED.name,
                             modifiedAt = System.currentTimeMillis()
                         )
-                        if (existingDoc.isOfflinePinned && md5Changed) {
+                        if (existingDoc.isOfflinePinned && (md5Changed || folderChanged)) {
+                            safStorage.deleteLocalFile(existingDoc.localSafUri)
                             val dlocBytes = driveClient.downloadFileBytes(accessToken, child.id)
                             val folder = db.folderDao().getFolderById(updated.folderId)
                             val segments = if (folder != null) {
-                                listOf(GoogleDriveApiClient.ROOT_FOLDER_NAME, folder.name)
+                                buildLocalFolderSegments(folder)
                             } else {
                                 listOf(GoogleDriveApiClient.ROOT_FOLDER_NAME)
                             }
@@ -446,9 +493,13 @@ class OneSidedSyncEngine(
                                 originalFileName = cleanName,
                                 mimeType = existingDoc.mimeType,
                                 sourceStream = ByteArrayInputStream(dlocBytes),
-                                encrypt = false
+                                encrypt = !cryptoEngine.hasDlocMagicHeader(dlocBytes)
                             )
                             db.documentDao().update(updated.copy(localSafUri = stored.uriString))
+                        } else if (existingDoc.isOfflinePinned && nameChanged && !existingDoc.localSafUri.isNullOrBlank()) {
+                            val newStoredName = EncryptionPolicy.toStoredFileName(cleanName, existingDoc.isLocalEncrypted)
+                            val renamedUri = safStorage.renameLocalFile(existingDoc.localSafUri, newStoredName)
+                            db.documentDao().update(updated.copy(localSafUri = renamedUri))
                         } else {
                             db.documentDao().update(updated)
                         }
@@ -458,6 +509,18 @@ class OneSidedSyncEngine(
             }
         }
         return pulled
+    }
+
+    private suspend fun buildLocalFolderSegments(folder: FolderEntity): List<String> {
+        val path = mutableListOf(folder.name)
+        var parentId = folder.parentId
+        var guard = 0
+        while (parentId != null && guard++ < 16) {
+            val parent = db.folderDao().getFolderById(parentId) ?: break
+            path.add(0, parent.name)
+            parentId = parent.parentId
+        }
+        return path
     }
 
     private fun guessMimeFromFileName(fileName: String): String {

@@ -76,7 +76,12 @@ class VaultRepository(
             expectedSlotsJson = json.encodeToString(template.expectedSlots),
             sortOrder = nextSortOrder
         )
-        return folderDao.insert(folder)
+        val newId = folderDao.insert(folder)
+        val prefs = prefsRepo.preferencesFlow.first()
+        if (storageMode == StorageMode.OFFLINE_PINNED || storageMode == StorageMode.LOCAL_ONLY) {
+            safStorage.ensureLocalFolder(prefs.safTreeUri, buildFolderPathSegments(folder.copy(id = newId)))
+        }
+        return newId
     }
 
     suspend fun updateFolderAppearance(
@@ -89,6 +94,9 @@ class VaultRepository(
         val clean = newName.trim()
         if (clean.isEmpty()) return
         val renamed = folder.name != clean
+        val oldSegments = if (renamed) buildFolderPathSegments(folder) else emptyList()
+        val prefs = prefsRepo.preferencesFlow.first()
+
         folderDao.update(
             folder.copy(
                 name = clean,
@@ -97,6 +105,20 @@ class VaultRepository(
                 updatedAt = System.currentTimeMillis()
             )
         )
+        // Mirror folder rename in local SAF / internal storage too
+        if (renamed) {
+            safStorage.renameLocalFolder(prefs.safTreeUri, oldSegments, clean)
+            // Keep internal file:// URIs inside this renamed folder subtree pointing at the new path
+            val subtree = collectFolderSubtree(folderId, folderDao.getAllFoldersOnce())
+            subtree.forEach { f ->
+                documentDao.getAllByFolderIncludingDeleted(f.id).forEach { doc ->
+                    val remapped = safStorage.remapInternalUriAfterFolderRename(doc.localSafUri, oldSegments, clean)
+                    if (remapped != doc.localSafUri) {
+                        documentDao.update(doc.copy(localSafUri = remapped))
+                    }
+                }
+            }
+        }
         // If this folder backs a Tag, keep Tag metadata in sync too
         tagDao.findByFolderId(folderId)?.let { tag ->
             tagDao.updateTag(
@@ -123,12 +145,20 @@ class VaultRepository(
         val targetTree = collectFolderSubtree(folderId, allFolders)
         if (targetTree.isEmpty()) return
 
+        val prefs = prefsRepo.preferencesFlow.first()
+        val rootFolder = targetTree.first()
+        val rootSegments = buildFolderPathSegments(rootFolder)
+
         val now = System.currentTimeMillis()
         targetTree.forEach { f ->
             folderDao.softDelete(f.id, now)
-            // Soft-delete all documents inside this folder too
+            // Soft-delete all documents inside this folder AND remove their local storage files
             val docs = documentDao.getByFolderOnce(f.id)
             docs.forEach { doc ->
+                if (!doc.localSafUri.isNullOrBlank()) {
+                    safStorage.deleteLocalFile(doc.localSafUri)
+                    documentDao.update(doc.copy(localSafUri = null, isOfflinePinned = false))
+                }
                 documentDao.softDelete(doc.id, now)
                 // If parent folder doesn't have a Drive ID yet, trash each synced document individually
                 if (f.driveFolderId.isNullOrBlank() && !doc.driveFileId.isNullOrBlank()) {
@@ -144,9 +174,11 @@ class VaultRepository(
             }
         }
 
+        // Delete the matching folder directory from local storage (SAF + internal vault) too!
+        safStorage.deleteLocalFolder(prefs.safTreeUri, rootSegments)
+
         // Enqueue Drive trash for the root deleted folder (trashes the folder & its entire Drive contents),
         // or for any descendant folders that have Drive IDs if the root was never synced yet
-        val rootFolder = targetTree.first()
         if (!rootFolder.driveFolderId.isNullOrBlank()) {
             syncQueueDao.enqueue(
                 SyncQueueEntity(
@@ -220,9 +252,11 @@ class VaultRepository(
     suspend fun permanentlyDeleteFolder(folder: FolderEntity) {
         val allFolders = folderDao.getAllFoldersOnce()
         val targetTree = collectFolderSubtree(folder.id, allFolders).ifEmpty { listOf(folder) }
+        val prefs = prefsRepo.preferencesFlow.first()
 
         // Enqueue permanent Drive deletion BEFORE deleting local Room rows
         val rootFolder = targetTree.first()
+        val rootSegments = buildFolderPathSegments(rootFolder)
         if (!rootFolder.driveFolderId.isNullOrBlank()) {
             syncQueueDao.enqueue(
                 SyncQueueEntity(
@@ -265,6 +299,8 @@ class VaultRepository(
             tagDao.findByFolderId(f.id)?.let { tagDao.deleteTag(it) }
             folderDao.deletePermanent(f)
         }
+        // Also ensure the local folder directory itself is removed from SAF / internal storage
+        safStorage.deleteLocalFolder(prefs.safTreeUri, rootSegments)
     }
 
     private fun collectFolderSubtree(rootId: Long, allFolders: List<FolderEntity>): List<FolderEntity> {
@@ -593,13 +629,17 @@ class VaultRepository(
     /**
      * Decrypts an already-saved document strictly in-memory, scans it with inbuilt
      * `llamaindex/OCRia-nano` (v1.5.1), and returns a fresh/merged [DocumentQuickViewCard].
+     * Works for both offline local copies AND cloud-only Drive files (streams in-memory when online).
      */
-    suspend fun scanExistingDocumentForQuickView(docId: Long): DocumentQuickViewCard =
+    suspend fun scanExistingDocumentForQuickView(
+        docId: Long,
+        fetchFromDriveBytes: (suspend (driveFileId: String) -> ByteArray)? = null
+    ): DocumentQuickViewCard =
         withContext(Dispatchers.IO) {
             val doc = documentDao.getById(docId)
                 ?: throw IllegalArgumentException("Document not found")
             val existingCard = parseQuickViewCard(doc.quickViewJson)
-            val bytes = loadDocumentBytesInMemory(doc)
+            val bytes = loadDocumentBytesInMemory(doc, fetchFromDriveBytes)
             try {
                 val (ocr, card) = ocrEngine.scanAndBuildQuickViewCard(
                     originalFileName = doc.fileName,
@@ -633,6 +673,7 @@ class VaultRepository(
     suspend fun batchScanDocumentsWithOcria(
         folderId: Long? = null,
         onlyMissingQuickView: Boolean = false,
+        fetchFromDriveBytes: (suspend (driveFileId: String) -> ByteArray)? = null,
         onProgress: (current: Int, total: Int, fileName: String) -> Unit = { _, _, _ -> }
     ): Pair<Int, Int> = withContext(Dispatchers.IO) {
         val allDocs = if (folderId != null) {
@@ -649,12 +690,13 @@ class VaultRepository(
         var skipped = 0
         targets.forEachIndexed { idx, doc ->
             onProgress(idx + 1, targets.size, doc.fileName)
-            if (doc.localSafUri.isNullOrBlank()) {
+            val hasLocal = !doc.localSafUri.isNullOrBlank() && safStorage.exists(doc.localSafUri)
+            if (!hasLocal && (doc.driveFileId.isNullOrBlank() || fetchFromDriveBytes == null)) {
                 skipped++
                 return@forEachIndexed
             }
             runCatching {
-                scanExistingDocumentForQuickView(doc.id)
+                scanExistingDocumentForQuickView(doc.id, fetchFromDriveBytes)
                 scannedOk++
             }.onFailure {
                 skipped++
@@ -858,23 +900,62 @@ class VaultRepository(
     }
 
     /**
-     * Reads and decrypts a document strictly in-memory for the built-in in-app viewers.
-     * Never writes decrypted bytes to disk.
+     * Reads and decrypts a document strictly in-memory for the built-in in-app viewers, share,
+     * print, and OCR:
+     * 1. If a local offline copy exists on device -> reads & decrypts directly (100% WITHOUT internet).
+     * 2. If Cloud-Only (no local copy available) -> streams from Google Drive strictly in-memory
+     *    via [fetchFromDriveBytes] and decrypts in RAM without leaving a permanent local copy behind!
      */
-    suspend fun loadDocumentBytesInMemory(doc: DocumentEntity): ByteArray = withContext(Dispatchers.IO) {
+    suspend fun loadDocumentBytesInMemory(
+        doc: DocumentEntity,
+        fetchFromDriveBytes: (suspend (driveFileId: String) -> ByteArray)? = null
+    ): ByteArray = withContext(Dispatchers.IO) {
         val localUri = doc.localSafUri
-            ?: throw IllegalStateException("This file is Cloud-Only on Google Drive. Sync or enable Offline Mode to fetch it.")
-        safStorage.readDecryptedInMemory(localUri, isEncrypted = doc.isLocalEncrypted)
+        if (!localUri.isNullOrBlank() && safStorage.exists(localUri)) {
+            return@withContext safStorage.readDecryptedInMemory(localUri, isEncrypted = doc.isLocalEncrypted)
+        }
+
+        val driveId = doc.driveFileId
+        if (!driveId.isNullOrBlank() && fetchFromDriveBytes != null) {
+            val remoteBytes = try {
+                fetchFromDriveBytes(driveId)
+            } catch (e: Exception) {
+                throw IllegalStateException(
+                    "Unable to fetch from Google Drive (${e.message ?: "offline"}). Turn ON 'Offline Available' to read without internet."
+                )
+            }
+            return@withContext try {
+                if (cryptoEngine.hasDlocMagicHeader(remoteBytes)) {
+                    cryptoEngine.decryptBytes(remoteBytes)
+                } else {
+                    remoteBytes.copyOf()
+                }
+            } finally {
+                remoteBytes.fill(0)
+            }
+        }
+
+        throw IllegalStateException(
+            "No internet connection or local copy found. Turn ON 'Offline Available' when online to read this file without internet."
+        )
     }
 
     /**
      * Toggles Offline Availability on a synced folder:
-     * - Turning OFF deletes ONLY local SAF `.dloc` copies; Google Drive master remains untouched.
+     * - Turning ON downloads any cloud-only files into the local SAF folder so they work without internet.
+     * - Turning OFF deletes ONLY local SAF copies; Google Drive master remains untouched and files
+     *   remain readable online by streaming directly in-memory from Drive.
      */
-    suspend fun setFolderOfflineMode(folderId: Long, offlineEnabled: Boolean) = withContext(Dispatchers.IO) {
+    suspend fun setFolderOfflineMode(
+        folderId: Long,
+        offlineEnabled: Boolean,
+        driveDownloadBytes: (suspend (driveFileId: String) -> ByteArray)? = null
+    ) = withContext(Dispatchers.IO) {
         val folder = folderDao.getFolderById(folderId) ?: return@withContext
         if (folder.storageMode == StorageMode.LOCAL_ONLY.name) return@withContext
 
+        val prefs = prefsRepo.preferencesFlow.first()
+        val segments = buildFolderPathSegments(folder)
         val newMode = if (offlineEnabled) StorageMode.OFFLINE_PINNED else StorageMode.SERVER_ONLY
         folderDao.update(
             folder.copy(
@@ -883,6 +964,10 @@ class VaultRepository(
                 updatedAt = System.currentTimeMillis()
             )
         )
+
+        if (offlineEnabled) {
+            safStorage.ensureLocalFolder(prefs.safTreeUri, segments)
+        }
 
         val docs = documentDao.getByFolderOnce(folderId)
         for (doc in docs) {
@@ -895,8 +980,35 @@ class VaultRepository(
                     documentDao.update(doc.copy(isOfflinePinned = false))
                 }
             } else {
-                documentDao.update(doc.copy(isOfflinePinned = true, isLocalEncrypted = true))
+                val hasLocal = !doc.localSafUri.isNullOrBlank() && safStorage.exists(doc.localSafUri)
+                if (!hasLocal && !doc.driveFileId.isNullOrBlank() && driveDownloadBytes != null) {
+                    runCatching {
+                        val remoteBytes = driveDownloadBytes(doc.driveFileId)
+                        val stored = safStorage.writeDocumentFile(
+                            safTreeUriString = prefs.safTreeUri,
+                            folderPathSegments = segments,
+                            originalFileName = doc.fileName,
+                            mimeType = doc.mimeType,
+                            sourceStream = ByteArrayInputStream(remoteBytes),
+                            encrypt = !cryptoEngine.hasDlocMagicHeader(remoteBytes)
+                        )
+                        documentDao.update(
+                            doc.copy(
+                                localSafUri = stored.uriString,
+                                isOfflinePinned = true,
+                                isLocalEncrypted = true
+                            )
+                        )
+                    }.onFailure {
+                        documentDao.update(doc.copy(isOfflinePinned = true, isLocalEncrypted = true))
+                    }
+                } else {
+                    documentDao.update(doc.copy(isOfflinePinned = true, isLocalEncrypted = true))
+                }
             }
+        }
+        if (!offlineEnabled) {
+            safStorage.deleteLocalFolder(prefs.safTreeUri, segments)
         }
     }
 
@@ -972,10 +1084,18 @@ class VaultRepository(
     ) {
         val doc = documentDao.getById(docId) ?: return
         val resolvedExpiry = expiryDate ?: doc.expiryDate
+        val resolvedName = newName?.takeIf { it.isNotBlank() }?.let { EncryptionPolicy.stripDlocSuffix(it) }
+            ?: doc.fileName
+        val updatedLocalUri = if (resolvedName != doc.fileName && !doc.localSafUri.isNullOrBlank()) {
+            val newStored = EncryptionPolicy.toStoredFileName(resolvedName, doc.isLocalEncrypted)
+            safStorage.renameLocalFile(doc.localSafUri, newStored)
+        } else {
+            doc.localSafUri
+        }
         documentDao.update(
             doc.copy(
-                fileName = newName?.takeIf { it.isNotBlank() }?.let { EncryptionPolicy.stripDlocSuffix(it) }
-                    ?: doc.fileName,
+                fileName = resolvedName,
+                localSafUri = updatedLocalUri,
                 expiryDate = resolvedExpiry,
                 statusBadge = (statusBadge ?: computeStatusBadge(resolvedExpiry)).name,
                 customFieldsJson = customFields?.let { json.encodeToString(it) } ?: doc.customFieldsJson,
@@ -994,6 +1114,11 @@ class VaultRepository(
 
     suspend fun softDeleteDocument(docId: Long) {
         val doc = documentDao.getById(docId)
+        if (doc != null && !doc.localSafUri.isNullOrBlank()) {
+            // Also delete the local storage copy immediately so local storage mirrors deletions
+            safStorage.deleteLocalFile(doc.localSafUri)
+            documentDao.update(doc.copy(localSafUri = null, isOfflinePinned = false))
+        }
         documentDao.softDelete(docId)
         if (doc != null && !doc.driveFileId.isNullOrBlank()) {
             syncQueueDao.enqueue(
