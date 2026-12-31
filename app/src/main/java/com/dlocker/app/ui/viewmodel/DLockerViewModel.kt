@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
@@ -325,9 +326,41 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    /**
+     * Ensures the in-memory Master Vault Key is active before any encrypt/decrypt operation
+     * while the user is unlocked (recovers cleanly if returning from Camera / ML Kit Scanner
+     * or after an OS background memory trim).
+     */
+    fun ensureMasterKeyLoadedIfUnlocked(): Boolean {
+        if (cryptoEngine.isUnlocked()) return true
+        val wrapped = preferences.value.wrappedMasterKey
+        if (wrapped.isNullOrBlank()) return false
+        return runCatching {
+            val rawKey = cryptoEngine.unwrapMasterKeyFromKeystore(wrapped)
+            cryptoEngine.activateMasterKey(rawKey)
+            rawKey.fill(0)
+            true
+        }.getOrDefault(false)
+    }
+
+    private suspend fun ensureMasterKeyReadyForOperation(): Boolean {
+        if (ensureMasterKeyLoadedIfUnlocked()) return true
+        val wrapped = prefsRepo.preferencesFlow.first().wrappedMasterKey
+        if (wrapped.isNullOrBlank()) return false
+        return runCatching {
+            val rawKey = cryptoEngine.unwrapMasterKeyFromKeystore(wrapped)
+            cryptoEngine.activateMasterKey(rawKey)
+            rawKey.fill(0)
+            true
+        }.getOrDefault(false)
+    }
+
     fun lockVault() {
         cryptoEngine.lockInMemoryKey()
         exportManager.clearEphemeralShareCache()
+        runCatching {
+            java.io.File(getApplication<Application>().cacheDir, "camera_captures").deleteRecursively()
+        }
         _isUnlocked.value = false
     }
 
@@ -472,6 +505,7 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
     fun toggleDocumentOfflineAvailable(docId: Long, enabled: Boolean) {
         viewModelScope.launch {
             runCatching {
+                ensureMasterKeyReadyForOperation()
                 val msg = repo.setDocumentOfflineAvailable(
                     docId = docId,
                     enabled = enabled,
@@ -505,6 +539,7 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
     ) {
         viewModelScope.launch {
             runCatching {
+                ensureMasterKeyReadyForOperation()
                 val doc = repo.importDocumentFromUri(
                     folderId = folderId,
                     sourceUri = uri,
@@ -543,6 +578,7 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
 
     suspend fun scanExistingDocumentForQuickView(docId: Long): Result<DocumentQuickViewCard> {
         return runCatching {
+            ensureMasterKeyReadyForOperation()
             repo.scanExistingDocumentForQuickView(
                 docId = docId,
                 fetchFromDriveBytes = ::fetchDriveBytesForDocument
@@ -568,6 +604,7 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _batchScanStatus.value = "Scanning document with inbuilt OCRia-nano..."
             try {
+                ensureMasterKeyReadyForOperation()
                 repo.scanExistingDocumentForQuickView(
                     docId = docId,
                     fetchFromDriveBytes = ::fetchDriveBytesForDocument
@@ -589,6 +626,7 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
             if (_batchScanStatus.value != null) return@launch
             _batchScanStatus.value = "Starting inbuilt OCRia-nano scan..."
             try {
+                ensureMasterKeyReadyForOperation()
                 val (scanned, skipped) = repo.batchScanDocumentsWithOcria(
                     folderId = folderId,
                     onlyMissingQuickView = onlyMissingQuickView,
@@ -618,6 +656,7 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
         val fileName = "${label}_${System.currentTimeMillis()}.pdf"
         viewModelScope.launch {
             runCatching {
+                ensureMasterKeyReadyForOperation()
                 repo.importDocumentFromUri(folderId, pdfUri, customFileName = fileName)
                 showMessage("Scanned & saved $fileName")
                 triggerAutoSyncInBackground()
@@ -630,6 +669,7 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
     fun saveA4IdCardPdf(folderId: Long, frontUri: Uri, backUri: Uri, title: String) {
         viewModelScope.launch {
             runCatching {
+                ensureMasterKeyReadyForOperation()
                 val resolver = getApplication<Application>().contentResolver
                 val frontBytes = resolver.openInputStream(frontUri)?.use { it.readBytes() }
                     ?: error("Cannot read front ID image")
@@ -655,6 +695,7 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
     fun toggleFolderOffline(folderId: Long, enabled: Boolean) {
         viewModelScope.launch {
             runCatching {
+                ensureMasterKeyReadyForOperation()
                 repo.setFolderOfflineMode(
                     folderId = folderId,
                     offlineEnabled = enabled,
@@ -717,6 +758,7 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
     fun replaceDocument(docId: Long, newUri: Uri) {
         viewModelScope.launch {
             runCatching {
+                ensureMasterKeyReadyForOperation()
                 repo.replaceDocumentWithVersionHistory(docId, newUri)
                 showMessage("Document renewed — previous version archived in .archive/")
                 triggerAutoSyncInBackground()
@@ -752,6 +794,7 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
 
     suspend fun loadDecryptedDocumentBytes(doc: DocumentEntity): Result<ByteArray> {
         return runCatching {
+            ensureMasterKeyReadyForOperation()
             repo.loadDocumentBytesInMemory(
                 doc = doc,
                 fetchFromDriveBytes = ::fetchDriveBytesForDocument
@@ -764,6 +807,7 @@ class DLockerViewModel(application: Application) : AndroidViewModel(application)
         options: ShareExportOptions
     ): Result<Intent> {
         return runCatching {
+            ensureMasterKeyReadyForOperation()
             val decrypted = repo.loadDocumentBytesInMemory(
                 doc = doc,
                 fetchFromDriveBytes = ::fetchDriveBytesForDocument

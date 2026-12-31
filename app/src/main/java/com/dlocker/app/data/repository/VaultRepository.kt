@@ -778,6 +778,18 @@ class VaultRepository(
         val ocrResult = ocrEngine.extractDocumentText(originalFileName, mimeType, plaintextBytes)
         val autoFields = ocrResult.detectedFields.map { (k, v) -> CustomField(k, v) }
 
+        // If caller didn't supply a custom Quick View Card (e.g., ML Kit Scanner, A4 ID Card, Share Sheet)
+        // and Quick View is enabled globally, build one automatically from the scanned document content!
+        val effectiveQuickViewCard = quickViewCard ?: if (prefs.quickViewEnabled) {
+            ocrEngine.buildQuickViewCardFromOcr(
+                originalFileName = originalFileName,
+                ocr = ocrResult,
+                existingCard = null
+            )
+        } else {
+            null
+        }
+
         val status = computeStatusBadge(ocrResult.detectedExpiryEpochMs)
         val isLocalOnly = storageMode == StorageMode.LOCAL_ONLY
         val isOfflinePinned = storageMode == StorageMode.OFFLINE_PINNED || isLocalOnly
@@ -796,7 +808,7 @@ class VaultRepository(
             expiryDate = ocrResult.detectedExpiryEpochMs,
             ocrMarkdownText = ocrResult.markdownText,
             customFieldsJson = json.encodeToString(autoFields),
-            quickViewJson = quickViewCard?.let { json.encodeToString(it) },
+            quickViewJson = effectiveQuickViewCard?.let { json.encodeToString(it) },
             slotName = slotName,
             syncState = if (isLocalOnly) SyncState.LOCAL_ONLY.name else SyncState.PENDING_UPLOAD.name,
             modifiedAt = System.currentTimeMillis()

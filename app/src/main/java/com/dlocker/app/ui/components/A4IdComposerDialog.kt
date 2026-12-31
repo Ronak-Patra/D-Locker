@@ -17,7 +17,9 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -26,6 +28,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,6 +50,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -60,8 +66,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Interactive ID Card A4 Composer dialog matching Sheet 3 Phone 3:
- * - Live crisp white A4 sheet preview with tappable FRONT & BACK ID card slots
+ * Interactive ID Card A4 Composer dialog:
+ * - Live crisp white A4 sheet preview with FRONT & BACK ID card slots
+ * - Supports BOTH **Capture by Camera** AND **Upload from Files / Gallery** for Front & Back
  * - 3-segment output preset selector (Low | Balanced | High)
  * - Luminous cyan-to-blue gradient "Generate A4 PDF" CTA button
  */
@@ -69,8 +76,12 @@ import kotlinx.coroutines.withContext
 fun A4IdComposerDialog(
     frontUri: Uri?,
     backUri: Uri?,
-    onPickFront: () -> Unit,
-    onPickBack: () -> Unit,
+    onPickFrontFile: () -> Unit,
+    onCaptureFrontCamera: () -> Unit,
+    onEditFrontPhoto: () -> Unit,
+    onPickBackFile: () -> Unit,
+    onCaptureBackCamera: () -> Unit,
+    onEditBackPhoto: () -> Unit,
     onDismiss: () -> Unit,
     onGenerate: (title: String) -> Unit
 ) {
@@ -116,12 +127,17 @@ fun A4IdComposerDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 20.dp),
+                .safeDrawingPadding()
+                .imePadding()
+                .padding(horizontal = 16.dp, vertical = 16.dp),
             shape = RoundedCornerShape(26.dp),
             color = colors.canvas,
             border = BorderStroke(1.2.dp, colors.accent.copy(alpha = 0.55f)),
@@ -157,7 +173,7 @@ fun A4IdComposerDialog(
                         fontSize = 20.sp
                     )
                     Text(
-                        text = "Front & Back to Single A4 Sheet",
+                        text = "Capture by Camera or Upload from Files for Front & Back",
                         color = colors.textSecondary,
                         fontSize = 12.sp
                     )
@@ -167,16 +183,16 @@ fun A4IdComposerDialog(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(0.76f)
-                        .aspectRatio(0.74f)
+                        .aspectRatio(0.76f)
                         .align(Alignment.CenterHorizontally)
                         .clip(RoundedCornerShape(8.dp))
                         .background(Color.White)
                         .border(1.dp, colors.glassBorder, RoundedCornerShape(8.dp))
-                        .padding(14.dp)
+                        .padding(12.dp)
                 ) {
                     Column(
                         modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         A4CardPreviewSlot(
@@ -185,7 +201,7 @@ fun A4IdComposerDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f),
-                            onClick = onPickFront
+                            onClick = onPickFrontFile
                         )
                         A4CardPreviewSlot(
                             label = "ID CARD - BACK",
@@ -193,9 +209,27 @@ fun A4IdComposerDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f),
-                            onClick = onPickBack
+                            onClick = onPickBackFile
                         )
                     }
+                }
+
+                // Direct Camera, Files & Edit buttons for FRONT and BACK
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    A4SourceButtonRow(
+                        sideLabel = "Front",
+                        hasPhoto = frontUri != null,
+                        onCameraClick = onCaptureFrontCamera,
+                        onFilesClick = onPickFrontFile,
+                        onEditClick = if (frontUri != null) onEditFrontPhoto else null
+                    )
+                    A4SourceButtonRow(
+                        sideLabel = "Back",
+                        hasPhoto = backUri != null,
+                        onCameraClick = onCaptureBackCamera,
+                        onFilesClick = onPickBackFile,
+                        onEditClick = if (backUri != null) onEditBackPhoto else null
+                    )
                 }
 
                 OutlinedTextField(
@@ -207,7 +241,7 @@ fun A4IdComposerDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                // 3-Segment Quality Preset Bar (Low | Balanced | High) matching Sheet 3 Phone 3
+                // 3-Segment Quality Preset Bar (Low | Balanced | High)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -262,6 +296,74 @@ fun A4IdComposerDialog(
 }
 
 @Composable
+private fun A4SourceButtonRow(
+    sideLabel: String,
+    hasPhoto: Boolean,
+    onCameraClick: () -> Unit,
+    onFilesClick: () -> Unit,
+    onEditClick: (() -> Unit)? = null
+) {
+    val colors = LocalDLockerColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.surfaceElevated.copy(alpha = 0.72f))
+            .border(1.dp, colors.glassBorder.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = if (hasPhoto) "$sideLabel ✓" else sideLabel,
+            color = if (hasPhoto) colors.accent else colors.textPrimary,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 12.sp,
+            modifier = Modifier.weight(1f)
+        )
+        if (onEditClick != null) {
+            SourcePillMini(
+                icon = Icons.Rounded.Crop,
+                label = "Edit",
+                onClick = onEditClick
+            )
+        }
+        SourcePillMini(
+            icon = Icons.Rounded.CameraAlt,
+            label = "Camera",
+            onClick = onCameraClick
+        )
+        SourcePillMini(
+            icon = Icons.Rounded.FolderOpen,
+            label = "Files",
+            onClick = onFilesClick
+        )
+    }
+}
+
+@Composable
+private fun SourcePillMini(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit
+) {
+    val colors = LocalDLockerColors.current
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(9.dp))
+            .background(colors.accent.copy(alpha = 0.14f))
+            .border(1.dp, colors.accent.copy(alpha = 0.45f), RoundedCornerShape(9.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, contentDescription = label, tint = colors.accent, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(label, color = colors.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
 private fun A4CardPreviewSlot(
     label: String,
     bitmap: Bitmap?,
@@ -302,13 +404,13 @@ private fun A4CardPreviewSlot(
                         imageVector = Icons.Rounded.AddPhotoAlternate,
                         contentDescription = label,
                         tint = Color(0xFF0284C7),
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(22.dp)
                     )
-                    Spacer(Modifier.height(3.dp))
+                    Spacer(Modifier.height(2.dp))
                     Text(
-                        text = "Tap to select photo",
+                        text = "Use Camera or Files below",
                         color = Color(0xFF475569),
-                        fontSize = 10.sp,
+                        fontSize = 9.sp,
                         fontWeight = FontWeight.Medium
                     )
                 }

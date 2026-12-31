@@ -1,5 +1,6 @@
 package com.dlocker.app
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -14,16 +15,33 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -37,10 +55,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import java.io.File
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dlocker.app.data.db.DocumentEntity
@@ -57,6 +81,7 @@ import com.dlocker.app.ui.components.EditFolderAppearanceDialog
 import com.dlocker.app.ui.components.ManageDocumentTagsDialog
 import com.dlocker.app.ui.components.MoveDocumentDialog
 import com.dlocker.app.ui.components.PersonalizeDisplayNameDialog
+import com.dlocker.app.ui.components.PhotoEditorDialog
 import com.dlocker.app.ui.components.QuickViewEditorDialog
 import com.dlocker.app.ui.components.UploadWithQuickViewDialog
 import com.dlocker.app.ui.screens.AnimatedSplashScreen
@@ -80,10 +105,22 @@ class MainActivity : FragmentActivity() {
 
     private val viewModel: DLockerViewModel by viewModels()
     private var backgroundTimestampMs: Long = 0L
+    private var suppressAutoLockForExternalFlow: Boolean = false
+
+    fun markExternalFlowStarted() {
+        suppressAutoLockForExternalFlow = true
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_SUPPRESS_AUTO_LOCK, suppressAutoLockForExternalFlow)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
+        suppressAutoLockForExternalFlow =
+            savedInstanceState?.getBoolean(KEY_SUPPRESS_AUTO_LOCK, false) ?: false
         enableEdgeToEdge()
         handleIncomingShareIntent(intent)
 
@@ -132,18 +169,36 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         super.onStop()
-        backgroundTimestampMs = System.currentTimeMillis()
+        if (!suppressAutoLockForExternalFlow) {
+            backgroundTimestampMs = System.currentTimeMillis()
+        }
     }
 
     override fun onStart() {
         super.onStart()
+        if (suppressAutoLockForExternalFlow) {
+            // Returning from ML Kit Scanner, Camera, File Picker, SAF, Share Sheet, or Google Sign-In:
+            // never auto-lock the vault and ensure Master Vault Key stays loaded for immediate saving!
+            suppressAutoLockForExternalFlow = false
+            backgroundTimestampMs = 0L
+            if (viewModel.isUnlocked.value) {
+                viewModel.ensureMasterKeyLoadedIfUnlocked()
+            }
+            return
+        }
         if (backgroundTimestampMs > 0L && viewModel.isUnlocked.value) {
             val elapsed = System.currentTimeMillis() - backgroundTimestampMs
             val threshold = viewModel.preferences.value.autoLockDuration.durationMs
             if (elapsed >= threshold) {
                 viewModel.lockVault()
+            } else {
+                viewModel.ensureMasterKeyLoadedIfUnlocked()
             }
         }
+    }
+
+    companion object {
+        private const val KEY_SUPPRESS_AUTO_LOCK = "dlocker_suppress_auto_lock"
     }
 
     private fun handleIncomingShareIntent(intent: Intent?) {
@@ -191,6 +246,19 @@ private data class EditableFolderTarget(
     val isTagFolder: Boolean = false,
     val tagId: Long? = null
 )
+
+private sealed class PendingPhotoEdit {
+    abstract val uri: Uri
+
+    data class Upload(
+        val folderId: Long,
+        override val uri: Uri,
+        val slot: String?
+    ) : PendingPhotoEdit()
+
+    data class A4Front(override val uri: Uri) : PendingPhotoEdit()
+    data class A4Back(override val uri: Uri) : PendingPhotoEdit()
+}
 
 @Composable
 private fun DLockerAppRoot(
@@ -305,12 +373,38 @@ private fun DLockerAppRoot(
         }
     }
 
-    // Track target folder & slot for file import / scan / A4 ID composer
-    var pendingImportFolderId by remember { mutableStateOf<Long?>(null) }
-    var pendingImportSlot by remember { mutableStateOf<String?>(null) }
-    var a4ComposerFolderId by remember { mutableStateOf<Long?>(null) }
-    var pendingA4FrontUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingA4BackUri by remember { mutableStateOf<Uri?>(null) }
+    // Track target folder & slot for file import / camera / scan / A4 ID composer (saveable across camera activity recreation)
+    var pendingImportFolderId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var pendingImportSlot by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingUploadCameraUriString by rememberSaveable { mutableStateOf<String?>(null) }
+    var a4ComposerFolderId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var pendingA4FrontUriString by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingA4BackUriString by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingA4FrontCameraUriString by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingA4BackCameraUriString by rememberSaveable { mutableStateOf<String?>(null) }
+
+    // Source chooser dialogs for Upload and Scan (Files + Camera + Smart Scanner)
+    var uploadSourceTarget by remember { mutableStateOf<Pair<Long, String?>?>(null) }
+    var scanSourceFolderId by remember { mutableStateOf<Long?>(null) }
+    // Interactive Photo Editor (Crop / Rotate / Flip / Filters / Adjust) launched right after Camera capture
+    var pendingPhotoEdit by remember { mutableStateOf<PendingPhotoEdit?>(null) }
+
+    fun markExternalFlow() {
+        (activity as? MainActivity)?.markExternalFlowStarted()
+    }
+
+    fun createCameraCaptureUri(prefix: String): Uri {
+        val dir = File(context.cacheDir, "camera_captures").apply { mkdirs() }
+        // Clean up any stale captures older than 2 hours
+        val cutoff = System.currentTimeMillis() - 2 * 60 * 60 * 1000L
+        dir.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { it.delete() }
+        val photoFile = File(dir, "${prefix}_${System.currentTimeMillis()}.jpg")
+        return FileProvider.getUriForFile(
+            context,
+            "${BuildConfig.APPLICATION_ID}.fileprovider",
+            photoFile
+        )
+    }
 
     // File Picker -> opens UploadWithQuickViewDialog so user can scan & create/edit Quick View Card!
     val filePickerLauncher = rememberLauncherForActivityResult(
@@ -323,12 +417,46 @@ private fun DLockerAppRoot(
         pendingImportSlot = null
     }
 
-    // A4 ID Card Front + Back Image Pickers (feeds interactive A4IdComposerDialog)
+    // Camera Capture -> opens interactive PhotoEditorDialog (Crop / Rotate / Filters / Adjust) before UploadWithQuickViewDialog!
+    val uploadCameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { captured ->
+        val capturedUri = pendingUploadCameraUriString?.let { Uri.parse(it) }
+        val folderId = pendingImportFolderId ?: fallbackFolderId()
+        if (captured && capturedUri != null && folderId != null) {
+            pendingPhotoEdit = PendingPhotoEdit.Upload(folderId, capturedUri, pendingImportSlot)
+        }
+        pendingUploadCameraUriString = null
+        pendingImportSlot = null
+    }
+
+    fun launchFilePickerForFolder(folderId: Long, slot: String?) {
+        pendingImportFolderId = folderId
+        pendingImportSlot = slot
+        markExternalFlow()
+        filePickerLauncher.launch(arrayOf("*/*"))
+    }
+
+    fun launchCameraForFolder(folderId: Long, slot: String?) {
+        runCatching {
+            pendingImportFolderId = folderId
+            pendingImportSlot = slot
+            val captureUri = createCameraCaptureUri("Camera_Doc")
+            pendingUploadCameraUriString = captureUri.toString()
+            markExternalFlow()
+            uploadCameraLauncher.launch(captureUri)
+        }.onFailure {
+            pendingUploadCameraUriString = null
+            viewModel.showMessage("Camera unavailable: ${it.message}")
+        }
+    }
+
+    // A4 ID Card Front + Back Pickers (Files + Camera) feeding interactive A4IdComposerDialog
     val a4BackPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { backUri ->
         if (backUri != null) {
-            pendingA4BackUri = backUri
+            pendingA4BackUriString = backUri.toString()
         }
     }
 
@@ -336,8 +464,28 @@ private fun DLockerAppRoot(
         contract = ActivityResultContracts.GetContent()
     ) { frontUri ->
         if (frontUri != null) {
-            pendingA4FrontUri = frontUri
+            pendingA4FrontUriString = frontUri.toString()
         }
+    }
+
+    val a4FrontCameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { captured ->
+        val capturedUri = pendingA4FrontCameraUriString?.let { Uri.parse(it) }
+        if (captured && capturedUri != null) {
+            pendingPhotoEdit = PendingPhotoEdit.A4Front(capturedUri)
+        }
+        pendingA4FrontCameraUriString = null
+    }
+
+    val a4BackCameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { captured ->
+        val capturedUri = pendingA4BackCameraUriString?.let { Uri.parse(it) }
+        if (captured && capturedUri != null) {
+            pendingPhotoEdit = PendingPhotoEdit.A4Back(capturedUri)
+        }
+        pendingA4BackCameraUriString = null
     }
 
     // SAF Directory Picker (`ACTION_OPEN_DOCUMENT_TREE`)
@@ -364,6 +512,7 @@ private fun DLockerAppRoot(
 
     fun startGoogleSignInOrSync() {
         viewModel.initiateGoogleSignInAndSync(activity) { intentSenderReq ->
+            markExternalFlow()
             googleAuthLauncher.launch(intentSenderReq)
         }
     }
@@ -375,9 +524,13 @@ private fun DLockerAppRoot(
         if (result.resultCode == android.app.Activity.RESULT_OK) {
             val scanResult = GmsDocumentScanningResult.fromActivityResultIntent(result.data)
             val pdfUri = scanResult?.pdf?.uri
+            val firstPageUri = scanResult?.pages?.firstOrNull()?.imageUri
             val targetFolderId = pendingImportFolderId ?: fallbackFolderId()
-            if (pdfUri != null && targetFolderId != null) {
-                viewModel.importScannedPdfToFolder(targetFolderId, pdfUri)
+            if (targetFolderId != null) {
+                when {
+                    pdfUri != null -> viewModel.importScannedPdfToFolder(targetFolderId, pdfUri)
+                    firstPageUri != null -> pendingUploadForQuickView = Triple(targetFolderId, firstPageUri, null)
+                }
             }
         }
     }
@@ -396,6 +549,7 @@ private fun DLockerAppRoot(
         GmsDocumentScanning.getClient(options)
             .getStartScanIntent(activity)
             .addOnSuccessListener { intentSender ->
+                markExternalFlow()
                 scannerLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
             }
             .addOnFailureListener {
@@ -480,7 +634,14 @@ private fun DLockerAppRoot(
                             showFavorites = prefs.showHomeFavorites,
                             showRecentDocs = prefs.showHomeRecentDocs,
                             onSearchQueryChange = viewModel::setSearchQuery,
-                            onQuickScanClick = { launchDocumentScanner(fallbackFolderId()) },
+                            onQuickScanClick = {
+                                val target = fallbackFolderId()
+                                if (target != null) {
+                                    scanSourceFolderId = target
+                                } else {
+                                    viewModel.showMessage("Create a folder first to scan or upload documents.")
+                                }
+                            },
                             onSyncNowClick = { startGoogleSignInOrSync() },
                             onQuickLockClick = { viewModel.lockVault() },
                             onCustomizeHomeClick = { showCustomizeHome = true },
@@ -577,6 +738,7 @@ private fun DLockerAppRoot(
                             onToggleBiometric = viewModel::setBiometricEnabled,
                             onEnrollOrAddBiometric = {
                                 runCatching {
+                                    markExternalFlow()
                                     context.startActivity(viewModel.biometricManager.buildBiometricEnrollIntent())
                                 }.onFailure {
                                     viewModel.showMessage("Open Android Settings → Security to add or remove biometrics.")
@@ -587,7 +749,10 @@ private fun DLockerAppRoot(
                             onAddOrChangePin = viewModel::addOrUpdatePin,
                             onRemovePin = viewModel::removePin,
                             onSelectAutoLock = viewModel::setAutoLockDuration,
-                            onPickSafFolder = { safPickerLauncher.launch(null) },
+                            onPickSafFolder = {
+                                markExternalFlow()
+                                safPickerLauncher.launch(null)
+                            },
                             onToggleWifiOnly = viewModel::setWifiOnlySync,
                             onTogglePauseSync = viewModel::setSyncPaused,
                             onToggleAutoNaming = viewModel::setAutoNaming,
@@ -660,15 +825,15 @@ private fun DLockerAppRoot(
                                 onDeleteQuickView = viewModel::deleteDocumentQuickView,
                                 onBatchScanFolderWithOcria = { batchScanScope = f.id to "folder \"${f.name}\"" },
                                 onImportFileClick = { slot ->
-                                    pendingImportFolderId = f.id
-                                    pendingImportSlot = slot
-                                    filePickerLauncher.launch(arrayOf("*/*"))
+                                    uploadSourceTarget = f.id to slot
                                 },
-                                onScanDocumentClick = { launchDocumentScanner(f.id) },
+                                onScanDocumentClick = {
+                                    scanSourceFolderId = f.id
+                                },
                                 onComposeA4IdCardClick = {
                                     a4ComposerFolderId = f.id
-                                    pendingA4FrontUri = null
-                                    pendingA4BackUri = null
+                                    pendingA4FrontUriString = null
+                                    pendingA4BackUriString = null
                                 },
                                 onToggleOfflineMode = { enabled -> viewModel.toggleFolderOffline(f.id, enabled) },
                                 onToggleLocalOnlyEncryption = { enabled ->
@@ -725,6 +890,7 @@ private fun DLockerAppRoot(
                                     scope.launch {
                                         viewModel.prepareShareIntent(d, options)
                                             .onSuccess { shareIntent ->
+                                                markExternalFlow()
                                                 context.startActivity(
                                                     Intent.createChooser(shareIntent, "Share ${d.fileName}")
                                                 )
@@ -771,13 +937,68 @@ private fun DLockerAppRoot(
                 }
             }
 
-            if (currentRoute is AppRoute.MainTabs) {
+            if (currentRoute is AppRoute.MainTabs && pendingPhotoEdit == null) {
                 Box(modifier = Modifier.align(Alignment.BottomCenter)) {
                     DLockerBottomBar(
                         selectedTab = selectedTab,
                         onSelectTab = { selectedTab = it }
                     )
                 }
+            }
+
+            // Full-Screen In-App Photo Editor rendered directly in the Activity window
+            // so WindowInsets (status bar + navigation bar) are always accurate and bottom buttons never clip!
+            pendingPhotoEdit?.let { editTask ->
+                val editorTitle = when (editTask) {
+                    is PendingPhotoEdit.Upload -> "Edit Captured Photo"
+                    is PendingPhotoEdit.A4Front -> "Edit ID Card (Front)"
+                    is PendingPhotoEdit.A4Back -> "Edit ID Card (Back)"
+                }
+                val defaultAspect = when (editTask) {
+                    is PendingPhotoEdit.Upload -> null
+                    is PendingPhotoEdit.A4Front,
+                    is PendingPhotoEdit.A4Back -> 85.6f / 53.98f
+                }
+                fun commitUri(finalUri: Uri) {
+                    when (editTask) {
+                        is PendingPhotoEdit.Upload -> {
+                            pendingUploadForQuickView = Triple(editTask.folderId, finalUri, editTask.slot)
+                        }
+                        is PendingPhotoEdit.A4Front -> {
+                            pendingA4FrontUriString = finalUri.toString()
+                        }
+                        is PendingPhotoEdit.A4Back -> {
+                            pendingA4BackUriString = finalUri.toString()
+                        }
+                    }
+                    pendingPhotoEdit = null
+                }
+                PhotoEditorDialog(
+                    sourceUri = editTask.uri,
+                    title = editorTitle,
+                    defaultAspectRatio = defaultAspect,
+                    onRetake = {
+                        pendingPhotoEdit = null
+                        when (editTask) {
+                            is PendingPhotoEdit.Upload -> launchCameraForFolder(editTask.folderId, editTask.slot)
+                            is PendingPhotoEdit.A4Front -> runCatching {
+                                val uri = createCameraCaptureUri("A4_ID_Front")
+                                pendingA4FrontCameraUriString = uri.toString()
+                                markExternalFlow()
+                                a4FrontCameraLauncher.launch(uri)
+                            }
+                            is PendingPhotoEdit.A4Back -> runCatching {
+                                val uri = createCameraCaptureUri("A4_ID_Back")
+                                pendingA4BackCameraUriString = uri.toString()
+                                markExternalFlow()
+                                a4BackCameraLauncher.launch(uri)
+                            }
+                        }
+                    },
+                    onUseOriginal = { commitUri(editTask.uri) },
+                    onDismiss = { pendingPhotoEdit = null },
+                    onApplyEditedUri = { editedUri -> commitUri(editedUri) }
+                )
             }
         }
     }
@@ -1038,27 +1259,104 @@ private fun DLockerAppRoot(
         )
     }
 
-    // 5F. Interactive ID Card A4 Composer Dialog (Sheet 3 Phone 3)
-    a4ComposerFolderId?.let { targetFolderId ->
-        A4IdComposerDialog(
-            frontUri = pendingA4FrontUri,
-            backUri = pendingA4BackUri,
-            onPickFront = { a4FrontPickerLauncher.launch("image/*") },
-            onPickBack = { a4BackPickerLauncher.launch("image/*") },
-            onDismiss = {
-                a4ComposerFolderId = null
-                pendingA4FrontUri = null
-                pendingA4BackUri = null
-            },
-            onGenerate = { title ->
-                val front = pendingA4FrontUri
-                val back = pendingA4BackUri
-                if (front != null && back != null) {
-                    viewModel.saveA4IdCardPdf(targetFolderId, front, back, title)
+    // 5F. Interactive ID Card A4 Composer Dialog (hidden temporarily while Photo Editor is active on top!)
+    if (pendingPhotoEdit == null) {
+        a4ComposerFolderId?.let { targetFolderId ->
+            val frontUri = pendingA4FrontUriString?.let { Uri.parse(it) }
+            val backUri = pendingA4BackUriString?.let { Uri.parse(it) }
+            A4IdComposerDialog(
+                frontUri = frontUri,
+                backUri = backUri,
+                onPickFrontFile = {
+                    markExternalFlow()
+                    a4FrontPickerLauncher.launch("image/*")
+                },
+                onCaptureFrontCamera = {
+                    runCatching {
+                        val uri = createCameraCaptureUri("A4_ID_Front")
+                        pendingA4FrontCameraUriString = uri.toString()
+                        markExternalFlow()
+                        a4FrontCameraLauncher.launch(uri)
+                    }.onFailure {
+                        pendingA4FrontCameraUriString = null
+                        viewModel.showMessage("Camera unavailable: ${it.message}")
+                    }
+                },
+                onEditFrontPhoto = {
+                    frontUri?.let { pendingPhotoEdit = PendingPhotoEdit.A4Front(it) }
+                },
+                onPickBackFile = {
+                    markExternalFlow()
+                    a4BackPickerLauncher.launch("image/*")
+                },
+                onCaptureBackCamera = {
+                    runCatching {
+                        val uri = createCameraCaptureUri("A4_ID_Back")
+                        pendingA4BackCameraUriString = uri.toString()
+                        markExternalFlow()
+                        a4BackCameraLauncher.launch(uri)
+                    }.onFailure {
+                        pendingA4BackCameraUriString = null
+                        viewModel.showMessage("Camera unavailable: ${it.message}")
+                    }
+                },
+                onEditBackPhoto = {
+                    backUri?.let { pendingPhotoEdit = PendingPhotoEdit.A4Back(it) }
+                },
+                onDismiss = {
                     a4ComposerFolderId = null
-                    pendingA4FrontUri = null
-                    pendingA4BackUri = null
+                    pendingA4FrontUriString = null
+                    pendingA4BackUriString = null
+                },
+                onGenerate = { title ->
+                    if (frontUri != null && backUri != null) {
+                        viewModel.saveA4IdCardPdf(targetFolderId, frontUri, backUri, title)
+                        a4ComposerFolderId = null
+                        pendingA4FrontUriString = null
+                        pendingA4BackUriString = null
+                    }
                 }
+            )
+        }
+    }
+
+    // 5G. Upload Source Chooser (Upload from Files OR Capture by Camera)
+    uploadSourceTarget?.let { (folderId, slot) ->
+        DocumentSourceChooserDialog(
+            title = if (slot != null) "Add $slot" else "Upload Document",
+            subtitle = "Choose how you want to add your document",
+            showSmartScanner = false,
+            onDismiss = { uploadSourceTarget = null },
+            onSmartScanner = {},
+            onCaptureCamera = {
+                uploadSourceTarget = null
+                launchCameraForFolder(folderId, slot)
+            },
+            onPickFiles = {
+                uploadSourceTarget = null
+                launchFilePickerForFolder(folderId, slot)
+            }
+        )
+    }
+
+    // 5H. Scan Source Chooser (Smart Document Scanner, Capture by Camera, OR Upload from Files)
+    scanSourceFolderId?.let { folderId ->
+        DocumentSourceChooserDialog(
+            title = "Scan Document",
+            subtitle = "Scan multi-page PDF, snap a photo, or import from files",
+            showSmartScanner = true,
+            onDismiss = { scanSourceFolderId = null },
+            onSmartScanner = {
+                scanSourceFolderId = null
+                launchDocumentScanner(folderId)
+            },
+            onCaptureCamera = {
+                scanSourceFolderId = null
+                launchCameraForFolder(folderId, null)
+            },
+            onPickFiles = {
+                scanSourceFolderId = null
+                launchFilePickerForFolder(folderId, null)
             }
         )
     }
@@ -1107,5 +1405,133 @@ private fun DLockerAppRoot(
                 TextButton(onClick = { viewModel.clearIncomingSharedUris() }) { Text("Cancel") }
             }
         )
+    }
+}
+
+@Composable
+private fun DocumentSourceChooserDialog(
+    title: String,
+    subtitle: String,
+    showSmartScanner: Boolean,
+    onDismiss: () -> Unit,
+    onSmartScanner: () -> Unit,
+    onCaptureCamera: () -> Unit,
+    onPickFiles: () -> Unit
+) {
+    val colors = LocalDLockerColors.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surface,
+        title = {
+            Column {
+                Text(
+                    text = title,
+                    color = colors.textPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    color = colors.textSecondary,
+                    fontSize = 12.sp
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (showSmartScanner) {
+                    SourceOptionTile(
+                        icon = Icons.Rounded.DocumentScanner,
+                        title = "Smart Document Scanner",
+                        description = "Auto-crop, cleanup & save multi-page PDF",
+                        accent = colors.accent,
+                        onClick = onSmartScanner
+                    )
+                }
+                SourceOptionTile(
+                    icon = Icons.Rounded.CameraAlt,
+                    title = "Capture by Camera",
+                    description = "Take a photo directly with your camera",
+                    accent = colors.accent,
+                    onClick = onCaptureCamera
+                )
+                SourceOptionTile(
+                    icon = Icons.Rounded.UploadFile,
+                    title = "Upload from Files",
+                    description = "Pick PDF, image, Word, Excel, or any file",
+                    accent = colors.accentSecondary,
+                    onClick = onPickFiles
+                )
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = colors.textSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+private fun SourceOptionTile(
+    icon: ImageVector,
+    title: String,
+    description: String,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    val colors = LocalDLockerColors.current
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = colors.surfaceElevated,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(accent.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = accent,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    color = colors.textPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = description,
+                    color = colors.textSecondary,
+                    fontSize = 11.sp
+                )
+            }
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = colors.textSecondary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
     }
 }
